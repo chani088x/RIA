@@ -53,6 +53,12 @@ def key_out(im, model):
             a = np.nan_to_num(np.where(c < bg, 1 - c / bg, (c - bg) / (255 - bg)), nan=0, posinf=0).max(-1)
         a = np.where(inner, 1, np.where(d > 20, np.clip(a, 0, 1), 0))
         edge = (a > 0) & ~inner; c[edge] = np.clip((c[edge] - bg * (1 - a[edge, None])) / a[edge, None], 0, 255)
+        # Gemini는 오른쪽 아래 구석에 작은 ✦ 표시를 찍는다. 그 구석에만 있는 작은 덩어리는 부위가 아니다
+        n, lab, stat, _ = cv2.connectedComponentsWithStats((a > .1).astype(np.uint8))
+        for i in range(1, n):
+            x, y, bw, bh, area = stat[i]
+            if x > w * .82 and y > h * .85 and area < w * h * .004: a[lab == i] = 0
+        a[a <= .1] = 0  # 덩어리에 못 든 옅은 찌꺼기
         return np.dstack([c, a * 255]).round().astype(np.uint8)
     _, mask = model().inference(im.convert('RGB'))
     return np.dstack([c, np.asarray(mask.convert('L').resize(im.size, Image.LANCZOS))]).astype(np.uint8)
