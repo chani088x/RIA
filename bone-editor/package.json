@@ -1,0 +1,9 @@
+{
+  "name": "bone-editor",
+  "version": "1.0.0",
+  "description": "2D 본 애니메이션 에디터, 명령줄 도구, MCP 서버",
+  "private": true,
+  "bin": { "bone": "cli.js" },
+  "scripts": { "test": "node test.js" },
+  "engines": { "node": ">=20" }
+}

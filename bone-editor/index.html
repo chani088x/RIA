@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>뼈대</title>
+<link rel="icon" href="data:,">
+<style>
+  /* 셋업은 파란 연필, 애니메이션은 빨간 연필. 지금 어느 쪽을 고치고 있는지 항상 색으로 보인다. */
+  :root { --desk: #2b3138; --raise: #39414a; --line: #4a535e; --ink: #e6eaee; --dim: #a3adb8; --stage: #ccd1d7;
+    --pencil: #85b4ff; --pencil-deep: #1c5fcc; color-scheme: dark; }
+  body[data-mode=anim] { --pencil: #ff9a94; --pencil-deep: #c62b38; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template: 44px minmax(0, 1fr) auto / 48px minmax(0, 1fr) 296px; background: var(--desk); color: var(--ink);
+    font: 13px/1.4 Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  button, select, input:not([type=range], [type=checkbox], [type=radio]) { background: var(--raise); border: 1px solid transparent; border-radius: 4px; height: 28px; padding: 0 8px; min-width: 0; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--line); }
+  button:disabled { opacity: .4; cursor: default; }
+  button[aria-pressed=true] { background: var(--pencil); color: #14181d; }
+  input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(--pencil); margin: 0; }
+  :focus-visible { outline: 2px solid var(--pencil); outline-offset: 1px; }
+  canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 3px solid var(--pencil-deep); }
+  header b { font-size: 15px; font-weight: 600; margin-right: 12px; }
+  /* 자주 누르는 것만 채우고 나머지는 글자만: 재생과 키 추가가 먼저 보인다 */
+  header > button, #bar button { background: none; color: var(--dim); }
+  header > button:hover, #bar button:hover { background: var(--raise); color: var(--ink); border-color: transparent; }
+  #bar #t-play, #bar #t-key { background: var(--raise); color: var(--ink); }
+  #bar button[aria-pressed=true] { background: var(--pencil); color: #14181d; }
+  header .gap { flex: 1; }
+  .switch { display: flex; background: var(--raise); border-radius: 5px; padding: 2px; }
+  .switch button { height: 24px; color: var(--dim); padding: 0 14px; border-radius: 3px; background: none; }
+  .switch button[aria-pressed=true] { background: var(--pencil-deep); color: #fff; }
+
+  #tools { display: flex; flex-direction: column; gap: 4px; padding: 8px 6px; }
+  #tools button { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; background: none; }
+  #tools button[aria-pressed=true] { background: var(--pencil); }
+  #tools svg { width: 20px; height: 20px; }
+  #tools svg, .row svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #tools hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+  .row.on, .row[draggable=true] { border-radius: 4px; }
+  .row[data-drop=up] { box-shadow: 0 -2px var(--pencil); } .row[data-drop=down] { box-shadow: 0 2px var(--pencil); } .row.on[data-drop] { box-shadow: 0 0 0 2px var(--pencil); }
+  dialog { width: min(440px, 92vw); background: var(--desk); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 20px; }
+  dialog::backdrop { background: rgba(20, 24, 29, .55); }
+  dialog h2 { font-size: 16px; } dialog .f { grid-template-columns: 72px minmax(0, 1fr); }
+  dialog .btns.end { justify-content: flex-end; margin: 16px 0 0; }
+  .main { background: var(--pencil-deep); color: #fff; }
+  #d-help { width: min(680px, 92vw); } #d-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; } #d-help dt { color: var(--pencil); } #d-help dd { margin: 0; }
+
+  #stage { position: relative; background: var(--stage); overflow: hidden; touch-action: none; }
+  #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: #2b3138; text-align: center; pointer-events: none; }
+  #empty p { margin: 0; max-width: 34em; }
+  #empty p:first-child { font-size: 20px; font-weight: 600; }
+  #empty div { display: flex; gap: 8px; pointer-events: auto; color: var(--ink); }
+  #empty[hidden], #timeline[hidden] { display: none; }
+  #toast { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; max-width: 90%; background: var(--desk); border: 1px solid var(--line); padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .15s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+
+  aside { display: grid; grid-area: 2 / 3 / 4 / 4; grid-template-rows: auto minmax(0, 1fr) 8px min(var(--props, 42vh), 100vh - 240px); min-height: 0; }
+  .grip { cursor: ns-resize; touch-action: none; background: var(--line) center / 100% 1px no-repeat; background-clip: content-box; padding: 3px 0; }
+  .grip:hover, .grip:focus-visible { background-color: var(--pencil); outline: none; }
+  #find { margin: 8px 12px 0; min-width: 0; }
+  #tree, #props { overflow: auto; padding: 8px 12px 16px; scrollbar-gutter: stable; }
+  details { margin-bottom: 8px; }
+  summary { font-weight: 600; padding: 4px 0; cursor: pointer; }
+  .row { display: flex; align-items: center; gap: 4px; min-height: 28px; }
+  .row > .pick { flex: 1; text-align: left; background: none; overflow: hidden; text-overflow: ellipsis; }
+  .row > .pick[aria-pressed=true] { background: color-mix(in srgb, var(--pencil-deep) 60%, var(--raise)); color: #fff; box-shadow: inset 2px 0 var(--pencil); }
+  .row small { color: var(--dim); }
+  .row .mini { padding: 0 4px; }
+  .row .mini svg { width: 16px; height: 16px; display: block; }
+  .row .mini[aria-label][aria-pressed] { background: none; color: var(--ink); } .row .mini[aria-label][aria-pressed=false] svg { opacity: .25; }
+  .row img { width: 28px; height: 28px; object-fit: contain; background: var(--stage); border-radius: 3px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 16px 0 8px; } h2:first-child { margin-top: 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .f { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 4px; color: var(--dim); white-space: nowrap; }
+  .f > input[type=number] { appearance: textfield; }
+  .f > input, .f > select { color: var(--ink); width: 100%; }
+  .f.wide { grid-column: 1 / -1; }
+  .btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+  .note { color: var(--dim); margin: 8px 0; }
+  input[type=color] { padding: 2px; }
+
+  #timeline { grid-area: 3 / 1 / 4 / 3; display: grid; grid-template-rows: 8px auto minmax(0, 1fr); height: min(var(--time, 300px), 100vh - 240px); min-width: 0; }
+  #tools { min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+  #bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 12px; }
+  #bar label { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+  #bar input[type=number] { width: 64px; color: var(--ink); }
+  #bar i { width: 1px; height: 16px; background: var(--line); margin: 0 8px; }
+  #time { min-width: 96px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #tlbox { position: relative; background: #22272d; touch-action: none; }
+  @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+<body data-mode="setup">
+<header>
+  <b>뼈대</b>
+  <button id="b-new">새로 만들기</button><button id="b-open">열기</button><button id="b-save" title="Ctrl+S">저장</button>
+  <button id="b-image">이미지 추가</button><button id="b-export">내보내기</button><button id="b-sample">예제 열기</button>
+  <span class="gap"></span>
+  <span class="switch" role="group" aria-label="작업 모드"><button data-mode="setup" title="Tab">셋업</button><button data-mode="anim" title="Tab">애니메이션</button></span>
+  <span class="gap"></span>
+  <button id="b-undo" title="Ctrl+Z">실행 취소</button><button id="b-redo" title="Ctrl+Shift+Z">다시 실행</button><button id="b-help" title="?">도움말</button>
+</header>
+<nav id="tools" aria-label="도구">
+  <button data-tool="move" title="이동 (V)" aria-label="이동"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button>
+  <button data-tool="rotate" title="회전 (R)" aria-label="회전"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v4.5h-4.5"/></svg></button>
+  <button data-tool="scale" title="크기 (S)" aria-label="크기"><svg viewBox="0 0 24 24"><path d="M4 20h7v-7H4zM14 4h6v6M20 4l-8 8"/></svg></button>
+  <hr>
+  <button data-tool="bone" title="본 만들기 (B)" aria-label="본 만들기"><svg viewBox="0 0 24 24"><path d="M4 20l3-8L20 4l-8 13z"/><circle cx="4.5" cy="19.5" r="1.6"/></svg></button>
+  <button data-tool="mesh" title="메시 정점 (M)" aria-label="메시 정점"><svg viewBox="0 0 24 24"><path d="M4 18L9 5l11 4-4 11zM4 18l9-6M9 5l4 7M20 9l-7 3M16 20l-3-8"/></svg></button>
+  <button data-tool="weight" title="가중치 칠하기 (W)" aria-label="가중치 칠하기"><svg viewBox="0 0 24 24"><path d="M20 4L10 13M10 13c-3-1-5 1-5 4 0 1.500-1 2.500-2 3 5 1 9-1 9-4 0-1.500-1-2.500-2-3z"/></svg></button>
+  <hr>
+  <button id="b-alone" title="본만 옮기기 (A): 본을 옮겨도 그림과 아래 본은 제자리에 있습니다" aria-label="본만 옮기기"><svg viewBox="0 0 24 24"><path d="M4 20l2.500-6.500L16 4l4 4-9.500 9.500zM3 8h6M3 4h9"/></svg></button>
+  <button id="b-bones" title="본 보이기 (H)" aria-label="본 보이기"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+  <button id="b-fit" title="화면에 맞추기 (F)" aria-label="화면에 맞추기"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</nav>
+<main id="stage">
+  <canvas id="ghosts"></canvas><canvas id="gl"></canvas><canvas id="ov" aria-label="캐릭터 화면"></canvas>
+  <div id="empty"><p>캐릭터 파츠 이미지나 PSD를 여기로 끌어다 놓으세요</p>
+    <p>그다음 본 만들기 도구로 관절을 따라 끌어서 본을 심습니다. 처음이라면 예제를 먼저 열어 보세요.</p>
+    <div><button id="e-image">이미지나 PSD 추가</button><button id="e-sample">예제 열기</button></div></div>
+  <div id="toast" role="status"></div>
+</main>
+<aside><input id="find" type="search" placeholder="본, 슬롯, 이미지 이름 찾기" aria-label="이름으로 찾기"><section id="tree" aria-label="구성"></section><div class="grip" id="g-props" role="separator" tabindex="0" aria-label="속성 칸 크기" title="끌어서 크기를 바꿉니다"></div><section id="props" aria-label="속성"></section></aside>
+<footer id="timeline" hidden><div class="grip" id="g-time" role="separator" tabindex="0" aria-label="타임라인 크기" title="끌어서 크기를 바꿉니다"></div>
+  <div id="bar">
+    <button id="t-play" title="Space">재생</button><span id="time"></span>
+    <select id="t-anim" aria-label="애니메이션"></select><input id="t-name" aria-label="애니메이션 이름" size="10">
+    <button id="t-add">새 애니메이션</button><button id="t-copy">복제</button><button id="t-del">삭제</button><i></i>
+    <label>속도 <input id="t-speed" type="number" min="0.05" max="5" step="0.25"></label>
+    <label title="재생 중에 다른 애니메이션을 고르면 이 시간 동안 섞으며 넘어갑니다">전환 <input id="t-fade" type="number" min="0" max="5" step="0.1">초</label><i></i>
+    <button id="t-key" title="K">키 추가</button>
+    <input id="t-event" list="events" style="width:104px" placeholder="이벤트 이름" aria-label="이벤트 이름"><datalist id="events"></datalist><button id="t-fire">이벤트 추가</button><i></i>
+    <button id="t-pose" title="본을 골랐으면 그 본과 아래만, 아니면 전부">포즈 복사</button><button id="t-paste">붙이기</button><button id="t-mirror" title="왼쪽과 오른쪽을 바꿔서 붙입니다">뒤집어 붙이기</button><i></i>
+    <button id="t-graph">커브 보기</button><span id="t-curves"></span><i></i>
+    <label title="앞뒤 장면을 이 간격으로 흐리게 같이 봅니다. 0이면 끕니다">잔상 <input id="t-ghost" type="number" min="0" max="60" step="1">프레임</label>
+    <label><input id="t-only" type="checkbox">선택한 것만</label>
+  </div>
+  <div id="tlbox"><canvas id="tl" aria-label="타임라인"></canvas></div>
+</footer>
+<input id="f-image" type="file" accept="image/*,.psd,.psb" multiple hidden><input id="f-open" type="file" accept=".json" hidden>
+<dialog id="d-export"></dialog>
+<dialog id="d-conflict"><h2>파일이 다른 곳에서 바뀌었습니다</h2><p>명령줄이나 MCP가 이 프로젝트를 고쳤는데, 여기에도 저장하지 않은 작업이 있습니다.</p>
+  <div class="btns end"><button id="x-mine">내 작업으로 덮어쓰기</button><button id="x-theirs" class="main">바뀐 파일 열기</button></div><p class="note">바뀐 파일을 열어도 실행 취소로 내 작업에 돌아올 수 있습니다.</p></dialog>
+<dialog id="d-help"><h2>단축키</h2><dl>
+  <dt>Tab</dt><dd>셋업과 애니메이션 오가기</dd><dt>V, R, S</dt><dd>이동, 회전, 크기</dd><dt>B, M, W</dt><dd>본 만들기, 메시 정점, 가중치 칠하기</dd>
+  <dt>A</dt><dd>본만 옮기기. 그림과 아래 본은 제자리에 둡니다</dd><dt>H, F</dt><dd>본 보이기, 화면에 맞추기</dd><dt>휠, 오른쪽 버튼 끌기</dt><dd>확대, 화면 옮기기</dd>
+  <dt>Ctrl+클릭, Shift+클릭</dt><dd>슬롯 여러 개 고르기 (목록과 화면)</dd><dt>목록에서 끌기</dt><dd>그림을 다른 본에 달기, 본의 부모 바꾸기, 그리는 순서 바꾸기</dd><dt>[ ]</dt><dd>그리는 순서 뒤로, 앞으로. 가중치 도구에서는 붓 크기</dd>
+  <dt>메시에서 두 번 누르기</dt><dd>정점 만들기. Delete로 지웁니다</dd><dt>정점 Alt+끌기, Ctrl+끌기</dt><dd>고른 점들을 키우거나 줄이기, 돌리기</dd>
+  <dt>Space, ← →, Home</dt><dd>재생, 한 프레임씩 옮기기, 처음으로</dd><dt>K</dt><dd>지금 모습으로 키 추가</dd><dt>Ctrl+C, Ctrl+V</dt><dd>키 복사, 붙이기</dd><dt>키를 Alt+끌기</dt><dd>고른 키들의 간격을 늘리거나 줄이기</dd>
+  <dt>Ctrl+S, Ctrl+Z, Ctrl+Shift+Z</dt><dd>저장, 실행 취소, 다시 실행</dd></dl>
+  <form method="dialog" class="btns end"><button class="main">닫기</button></form></dialog>
+<script src="runtime.js"></script><script src="geom.js"></script><script src="psd.js"></script><script src="encode.js"></script><script src="core.js"></script><script src="sample.js"></script>
+<script src="editor.js"></script><script src="viewport.js"></script><script src="timeline.js"></script><script src="film.js"></script><script src="panels.js"></script>
+</body>
+</html>

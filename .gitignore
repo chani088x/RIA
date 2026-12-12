@@ -1,0 +1,9 @@
+*.zip
+*.unitypackage
+*.bones.json
+/.claude/
+.impeccable/
+__pycache__/
+node_modules/
+/screenshot.png
+/bend-compare.png
