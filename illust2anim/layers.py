@@ -37,7 +37,7 @@ def halve(img):
 
 
 # 앞뒤 순서를 모를 때 쓰는 기본 순서(뒤 → 앞)
-ORDER = ['뒷머리', '날개', '꼬리', '다리', '신발', '목', '하의', '상의', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
+ORDER = ['뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
 
 
 def key_out(im, model):
@@ -92,10 +92,11 @@ def gather(folder, out):
             note = f'크기 {im.size[0]}×{im.size[1]} → {W}×{H}' + (', 가로세로 비율이 달라 찌그러집니다' if abs(im.width / im.height - W / H) > .02 * W / H else '')
             im = im.resize((W, H), Image.LANCZOS)
         rgba = key_out(im, model)
-        base = re.sub(r'^(왼|오른)', '', name); base = re.sub(r'[\s\d]+$', '', base)
+        body, _, wear = name.partition('-')  # '왼팔-소매': 팔 위에 입히는 옷. 번호가 없으면 팔 바로 앞에 둔다
+        base = re.sub(r'^(왼|오른)', '', body); base = re.sub(r'[\s\d]+$', '', base)
         pair = halve(rgba) if name in ('다리', '신발') else None  # 한 장으로 왔으면 좌우로 가른다
         for name, rgba in ((('오른' + name, pair[0]), ('왼' + name, pair[1])) if pair else ((name, rgba),)):
-            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': ORDER.index(base) if base in ORDER else len(ORDER), 'note': note})
+            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': (ORDER.index(base) if base in ORDER else len(ORDER)) + (.5 if wear else 0), 'note': note})
     # 파일 이름 앞에 번호가 다 있으면 그 순서(작은 수가 뒤), 아니면 기본 순서
     items.sort(key=(lambda i: i['num']) if all(i['num'] is not None for i in items) else (lambda i: i['rank']))
     psd = PSDImage.new(mode='RGBA', size=(W, H), depth=8); said = []

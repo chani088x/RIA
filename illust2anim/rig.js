@@ -19,6 +19,8 @@ function rig(p, parts, [W, H]) {
   const all = (tag, side) => parts.filter(q => q.tag === tag && (side === undefined || q.side === side));
   const union = list => list.length ? (b => ({ ...b, w: b.r - b.l, h: b.t - b.b, cx: (b.l + b.r) / 2, cy: (b.t + b.b) / 2 }))({ l: Math.min(...list.map(q => q.l)), r: Math.max(...list.map(q => q.r)), t: Math.max(...list.map(q => q.t)), b: Math.min(...list.map(q => q.b)) }) : null;
   const one = tag => union(all(tag)), names = list => list.map(q => q.name);
+  // 같은 쪽의 몸 부위와 그 위에 입힌 옷('왼팔', '왼팔-소매')은 한 묶음: 몸이 앞에 오고, 본은 몸을 보고 심는다
+  const groups = tag => { const g = {}; for (const q of all(tag)) (g[q.side || q.name] ||= []).push(q); return Object.values(g).map(l => l.sort((a, b) => !!a.wear - !!b.wear)); };
   const bone = (name, parent, from, to) => { ops.push({ op: 'bone', name, parent, from: from.map(round), to: to.map(round) }); angle[name] = Math.atan2(to[1] - from[1], to[0] - from[0]); return name; };
   const put = (list, to) => { if (list.length) ops.push({ op: 'slotBone', slots: names(list), bone: to }); };
   const mid = (q, x0, x1, y0, y1) => { let n = 0, sx = 0, sy = 0; q.each((x, y) => { if (x >= x0 && x < x1 && y >= y0 && y < y1) { n++; sx += x; sy += y; } }); return n ? [sx / n, sy / n] : null; };
@@ -40,14 +42,15 @@ function rig(p, parts, [W, H]) {
   const waistY = Math.min(chest[1] - .5 * u, Bw ? Bw.t - .08 * Bw.h : T ? T.b + .1 * T.h : chest[1] - 1.5 * u), hipX = Bw ? Bw.cx : T ? T.cx : chest[0];
   const hip = [hipX, Bw ? Bw.t - .45 * Bw.h : waistY - .5 * u], waist = [(hipX + chest[0]) / 2, waistY];
   bone('골반', 'root', hip, waist); bone('몸통', '골반', waist, chest); bone('목', '몸통', chest, headAt); bone('머리', '목', headAt, [headAt[0], hair.t]);
-  const sided = q => q.side && all('legwear', q.side).length === 1; // 좌우로 나뉜 다리와 그 신발은 아래에서 본을 심는다
+  const sided = q => !!q.side; // 좌우로 나뉜 다리와 그 신발은 아래에서 본을 심는다
   put([...all('legwear'), ...all('footwear')].filter(q => !sided(q)).concat(all('objects')), 'root');
   put(all('bottomwear'), '골반');
   put([...all('neck'), ...all('neckwear'), ...all('wings')], '몸통');
   if (T) ops.push({ op: 'slotBone', slots: names(all('topwear')), bone: '몸통' }, { op: 'bind', slots: names(all('topwear')), bones: ['골반', '몸통'], gap: round(Math.max(T.w, T.h) / 12) });
 
   // ── 길쭉한 것(팔, 꼬리): 가장 긴 방향으로 본 두 개를 잇고 메시를 연결한다 ──
-  const limb = (q, base, parent, near) => {
+  const limb = (list, base, parent, near) => {
+    const q = list[0];
     let n = 0, mx = 0, my = 0, xx = 0, xy = 0, yy = 0;
     q.each((x, y) => { n++; mx += x; my += y; }); mx /= n; my /= n;
     q.each((x, y) => { xx += (x - mx) ** 2; xy += (x - mx) * (y - my); yy += (y - my) ** 2; });
@@ -59,17 +62,17 @@ function rig(p, parts, [W, H]) {
     if (far(at(t1)) < far(at(t0))) [t0, t1] = [t1, t0]; // 몸에 가까운 쪽에서 시작한다
     const a = at(t0), m = at((t0 + t1) / 2), b = at(t1);
     bone(`${base}1`, parent, a, m); bone(`${base}2`, `${base}1`, m, b);
-    ops.push({ op: 'slotBone', slots: q.name, bone: `${base}1` }, { op: 'bind', slots: q.name, bones: [`${base}1`, `${base}2`], gap: round(Math.max(q.w, q.h) / 14) });
+    ops.push({ op: 'slotBone', slots: names(list), bone: `${base}1` }, { op: 'bind', slots: names(list), bones: [`${base}1`, `${base}2`], gap: round(Math.max(q.w, q.h) / 14) });
     return [`${base}1`, `${base}2`];
   };
-  const arms = all('handwear').map(q => limb(q, q.name, '몸통', [chest[0] + (q.cx - chest[0]) * .3, chest[1]]));
+  const arms = groups('handwear').map(l => limb(l, l[0].name, '몸통', [chest[0] + (l[0].cx - chest[0]) * .3, chest[1]]));
   // 다리: 골반에서 발목까지 두 마디. 발목은 IK로 땅에 붙여 둬서 골반이 움직여도 발이 미끄러지지 않는다
-  const legs = all('legwear').filter(sided).map(q => {
-    const pair = limb(q, q.name, '골반', [q.cx, hip[1]]);
+  const legs = groups('legwear').filter(l => sided(l[0])).map(l => {
+    const q = l[0], pair = limb(l, q.name, '골반', [q.cx, hip[1]]);
     put(all('footwear', q.side), pair[1]); ops.push({ op: 'ik', bone: pair[1], count: 2 });
     return pair;
   });
-  const tails = all('tail').map(q => limb(q, q.name, '골반', hip));
+  const tails = groups('tail').map(l => limb(l, l[0].name, '골반', hip));
   for (const [first] of tails) ops.push({ op: 'physics', bone: first, strength: 60, damping: .85 });
 
   // ── 머리: 이목구비는 따로 움직일 수 있게 본을 둔다(고개 돌리기, 눈 깜빡임) ──

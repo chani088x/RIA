@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path'), os = require('os'), { spawnSyn
 const BONE = path.join(__dirname, '..', 'bone-editor'), HOME = path.join(os.homedir(), '.illust2anim'), CONFIG = path.join(HOME, 'config.json');
 const BEN = 'https://huggingface.co/PramaLLC/BEN3/resolve/65375e59851e9ce58ca5033bfa44f4ff75aa00d5/';
 // layers.py의 NAMES와 같다: 레이어 이름 → 부위
-const TAGS = { 뒷머리: 'back hair', 앞머리: 'front hair', 머리장식: 'headwear', 얼굴: 'face', 눈동자: 'irides', 눈썹: 'eyebrow', 흰자: 'eyewhite', 속눈썹: 'eyelash', 안경: 'eyewear', 귀: 'ears', 귀걸이: 'earwear', 코: 'nose', 입: 'mouth', 목: 'neck', 목장식: 'neckwear', 상의: 'topwear', 팔: 'handwear', 하의: 'bottomwear', 다리: 'legwear', 신발: 'footwear', 꼬리: 'tail', 날개: 'wings', 소품: 'objects' };
+const TAGS = { 뒷머리: 'back hair', 앞머리: 'front hair', 머리장식: 'headwear', 얼굴: 'face', 눈동자: 'irides', 눈썹: 'eyebrow', 흰자: 'eyewhite', 속눈썹: 'eyelash', 안경: 'eyewear', 귀: 'ears', 귀걸이: 'earwear', 코: 'nose', 입: 'mouth', 목: 'neck', 목장식: 'neckwear', 상의: 'topwear', 팔: 'handwear', 하의: 'bottomwear', 다리: 'legwear', 신발: 'footwear', 꼬리: 'tail', 날개: 'wings', 소품: 'objects', 몸통: 'topwear' };
 const HELP = `부위별로 나눈 그림으로 움직이는 캐릭터 만들기
 
   i2a setup [--python <python.exe>]     처음 한 번: Python을 찾고 모자란 것을 받습니다
@@ -44,9 +44,10 @@ async function setup(o) {
 function partsOf(psdFile) {
   const Psd = require(path.join(BONE, 'psd.js')), buf = fs.readFileSync(psdFile), psd = Psd.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length));
   return { size: [psd.w, psd.h], parts: psd.list.map(l => {
-    const side = l.name.startsWith('왼') ? 'l' : l.name.startsWith('오른') ? 'r' : '', base = l.name.slice({ l: 1, r: 2, '': 0 }[side]).replace(/[\s\d_-]+$/, '');
+    // '왼팔-소매'처럼 '-' 뒤에 이름이 붙으면 그 몸 부위 위에 입히는 옷이다: 같은 본을 따라간다
+    const [body, wear] = l.name.split('-', 2), side = body.startsWith('왼') ? 'l' : body.startsWith('오른') ? 'r' : '', base = body.slice({ l: 1, r: 2, '': 0 }[side]).replace(/[\s\d_]+$/, '');
     const x0 = l.at[0] - l.w / 2 + psd.w / 2, y0 = psd.h - (l.at[1] + l.h / 2);
-    return { name: l.name, tag: TAGS[base] || (TAGS[l.name] ? TAGS[l.name] : 'objects'), side: TAGS[base] ? side : '', box: [x0, y0, x0 + l.w, y0 + l.h] };
+    return { name: l.name, wear: !!wear, tag: TAGS[base] || (TAGS[l.name] ? TAGS[l.name] : 'objects'), side: TAGS[base] ? side : '', box: [x0, y0, x0 + l.w, y0 + l.h] };
   }) };
 }
 
