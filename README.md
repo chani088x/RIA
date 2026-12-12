@@ -5,7 +5,7 @@
 | 폴더 | 내용 |
 |---|---|
 | [bone-editor](bone-editor) | 본 애니메이션 에디터(브라우저), 명령줄, MCP 서버, Unity 런타임. PSD를 읽고 메시, 가중치, IK, 흔들림, 스킨을 다룹니다 |
-| [illust2anim](illust2anim) | 일러스트 한 장 → 레이어 나누기 → 본과 애니메이션. AI 에이전트가 따라 하는 지침서 포함 |
+| [illust2anim](illust2anim) | 부위별로 나눈 그림 → 본과 애니메이션. AI 에이전트가 따라 하는 지침서 포함 |
 
 ## 바로 써 보기
 
@@ -33,4 +33,4 @@ node illust2anim/test.js
 
 ## 라이선스
 
-MIT. `illust2anim`이 설치할 때 받는 [See-through](https://github.com/shitagaki-lab/see-through)와 [BEN3](https://huggingface.co/PramaLLC/BEN3)는 이 저장소에 들어 있지 않으며 각자의 라이선스를 따릅니다.
+MIT. `illust2anim`이 설치할 때 받는 [BEN3](https://huggingface.co/PramaLLC/BEN3)는 이 저장소에 들어 있지 않으며 그쪽 라이선스(MIT)를 따릅니다.
