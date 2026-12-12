@@ -31,8 +31,8 @@ function rig(p, parts, [W, H]) {
 
   // 눈코입이 얼굴 뒤로 들어가 있으면 얼굴 바로 앞으로 꺼낸다(앞뒤 추정이 틀리는 일이 있다)
   const order = p.doc.slots.map(s => s.name), face = all('face')[0];
-  if (face) for (const tag of ['mouth', 'nose', 'eyewhite', 'irides', 'eyelash', 'eyebrow']) for (const q of all(tag)) {
-    const under = { irides: all('eyewhite', q.side)[0], eyelash: all('irides', q.side)[0] || all('eyewhite', q.side)[0] }[tag] || face;
+  if (face) for (const tag of ['mouth', 'nose', 'eyewhite', 'irides', 'eyeline', 'eyelash', 'eyebrow']) for (const q of all(tag)) {
+    const under = { irides: all('eyewhite', q.side)[0], eyeline: all('irides', q.side)[0] || all('eyewhite', q.side)[0], eyelash: all('irides', q.side)[0] || all('eyewhite', q.side)[0] }[tag] || face;
     if (order.indexOf(q.name) < order.indexOf(under.name)) { ops.push({ op: 'order', slots: q.name, above: under.name }); order.splice(order.indexOf(q.name), 1); order.splice(order.indexOf(under.name) + 1, 0, q.name); }
   }
 
@@ -81,11 +81,11 @@ function rig(p, parts, [W, H]) {
   put(HEAD.flatMap(t => all(t)), '머리'); put(FEATURES.flatMap(t => all(t)), '이목구비');
   const eyes = [];
   for (const side of ['l', 'r', '']) {
-    const white = all('eyewhite', side), iris = all('irides', side), lash = all('eyelash', side), E = union([...white, ...iris]) || union(lash);
+    const white = all('eyewhite', side), iris = all('irides', side), lash = all('eyelash', side), line = all('eyeline', side), E = union([...white, ...iris]) || union(lash);
     if (!E) continue;
     const pre = { l: '왼', r: '오른', '': '' }[side], eye = flat(`${pre}눈`, '이목구비', [E.cx, E.cy], E.w / 2), look = flat(`${pre}시선`, eye, [E.cx, E.cy], E.w / 4), lid = flat(`${pre}눈꺼풀`, '이목구비', [E.cx, E.t], E.w / 2);
-    put(white, eye); put(iris, look); put(lash, lid);
-    eyes.push({ eye, look, lid, E, hide: names([...white, ...iris]) });
+    put(white, eye); put(line, eye); put(iris, look); put(lash, lid); // 테두리선은 눈과 함께 접히고, 속눈썹만 내려온다
+    eyes.push({ eye, look, lid, E, hide: names([...white, ...iris, ...line]) });
   }
   for (const q of all('earwear')) { bone(`${q.name} 본`, '머리', [q.cx, q.t], [q.cx, q.b]); put([q], `${q.name} 본`); ops.push({ op: 'physics', bone: `${q.name} 본`, strength: 80, damping: .85 }); }
 
@@ -107,7 +107,7 @@ function rig(p, parts, [W, H]) {
       ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: made, gap: round(Math.max(q.w, q.h) / 16) });
     }
   };
-  hairOf('front hair', '앞머리 본', F.t - .25 * u, .3); hairOf('back hair', '뒷머리 본', F.cy, .4);
+  hairOf('front hair', '앞머리 본', F.t - .25 * u, .3); hairOf('back hair', '뒷머리 본', F.cy, .4); hairOf('side hair', '옆머리 본', F.cy, .3); // 옆머리: 몸 앞으로 늘어진 긴 가닥
   p.edit(ops);
 
   // ── 애니메이션 ──
@@ -141,6 +141,7 @@ function rig(p, parts, [W, H]) {
     slide('이목구비', 1);
     for (const e of eyes) slide(e.look, .6);
     if (all('front hair').length) slide('앞머리 본', .5);
+    if (all('side hair').length) slide('옆머리 본', .3);
     if (all('back hair').length) slide('뒷머리 본', -.4);
     look.push(key('둘러보기', '머리', 'rotate', t.map((s, i) => [s, -dir[i] * 2])));
     p.edit(look);
