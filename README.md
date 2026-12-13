@@ -6,6 +6,7 @@
 |---|---|
 | [bone-editor](bone-editor) | 본 애니메이션 에디터(브라우저), 명령줄, MCP 서버, Unity 런타임. PSD를 읽고 메시, 가중치, IK, 흔들림, 스킨을 다룹니다 |
 | [illust2anim](illust2anim) | 부위별로 나눈 그림 → 본과 애니메이션. AI 에이전트가 따라 하는 지침서 포함 |
+| [.agents/skills](.agents/skills) | AI 에이전트용 스킬: 레이어 분할, 전체 작업 순서, Live2D식 애니메이팅 |
 
 ## 바로 써 보기
 

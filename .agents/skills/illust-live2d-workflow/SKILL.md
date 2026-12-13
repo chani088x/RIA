@@ -1,0 +1,87 @@
+---
+name: illust-live2d-workflow
+description: >-
+  End-to-end workflow skill that turns a single character illustration (or parts folder, PSD,
+  or .bones.json project) into a polished Live2D-style animated character in bone2d.
+  Orchestrates layer separation (Nanobanana image-generator or GPT Image),
+  auto-rigging (i2a parts), mandatory visual inspection, Live2D-quality animation polish
+  (via spine2d-live2d-animating), re-verification, and final MP4/GIF/Unity export.
+  Use when the user gives an illustration or parts folder and asks to run the full Live2D
+  animation pipeline, resume layer splitting, or produce a finished animated character video.
+---
+
+# Illustration → Live2D-Style Character Workflow
+
+일러스트 한 장(또는 파츠 폴더·PSD·`.bones.json`)을 받아 **레이어 분할 → 자동 리깅 → 시각 검수 → Live2D급 애니메이팅 고도화 → 최종 영상/게임 내보내기**까지 한 번에 완주하는 통합 워크플로우 스킬이다.
+
+세부 지침은 해당 단계에 진입할 때 열어 본다:
+- 레이어 분할 전담 스킬 (필수 연계): [illust-layer-splitting](../illust-layer-splitting/SKILL.md)
+- 나노바나나(`image-generator`) 파츠 분할·프롬프트·체크포인트: [nanobanana-parts-guide.md](./references/nanobanana-parts-guide.md)
+- `i2a` / `bone-editor` 명령어 및 단계별 검증 게이트: [commands-and-gates.md](./references/commands-and-gates.md)
+- Live2D급 2.5D·호흡·눈깜빡임·물리·커브 고도화 (필수 연계): [spine2d-live2d-animating](../spine2d-live2d-animating/SKILL.md)
+
+---
+
+## Stage 0. 입력 판별 및 시작점 라우팅 (Entry Router)
+
+사용자의 입력과 작업 폴더(`resume_plan.md` 등)를 먼저 확인해 적절한 단계로 즉시 진입한다:
+
+| 입력 상태 | 진입 단계 |
+|---|---|
+| 일러스트 이미지 1장 (`.png`/`.jpg`) | **Stage 1** |
+| 미완성 `-parts` 폴더 + `resume_plan.md` | **Stage 1** (미완료 파츠부터 이어서 생성) |
+| 완성된 `-parts` 폴더 (모든 부위 + `원본.png`) | **Stage 2** (`i2a parts`) |
+| 수동 분리된 `layers.psd` 또는 일반 `.psd` | **Stage 2** (`i2a rig` 또는 `bone import`) |
+| 기존 `.bones.json` 프로젝트 | **Stage 3~4** (시각 검수 후 Live2D 고도화) |
+
+---
+
+## Stage 1. 레이어 분할 (Layer Separation)
+
+레이어는 나노바나나(`image-generator`)나 GPT Image로만 나눈다. [nanobanana-parts-guide.md](./references/nanobanana-parts-guide.md)를 그대로 따른다:
+1. `<이름>-parts` 폴더에 `원본.png`를 준비하고 크로마키 배경색(`#FF00FF` 또는 분홍·보라가 많으면 `#00FF00`)을 통일 결정한다.
+2. 원본에 실제로 존재하는 부위만 추려 `resume_plan.md`에 체크리스트를 기록한다.
+3. 부위마다 `image-generator`에 `원본.png`를 첨부해 생성하고, **받는 즉시 `read_file`로 원본과 비교 검수**한다(실패 시 최대 3회 재생성).
+4. **중단 원칙**: API 503/쿼터 초과 등 오류 발생 시 임의로 크롭 스크립트 등으로 우회하지 말고 즉시 중단하여 `resume_plan.md`를 갱신한 뒤 사용자에게 보고한다.
+
+---
+
+## Stage 2. 파츠 조립 및 자동 리깅 (Auto-Rig)
+
+[commands-and-gates.md](./references/commands-and-gates.md)의 명령으로 `.bones.json`과 확인 이미지를 생성한다:
+- 나노바나나 파츠: `node "<I2A>" parts "<파츠폴더>"`
+- 수정된 PSD: `node "<I2A>" rig "<폴더>"` (그림만 교체 시 `--keep`)
+
+**게이트**: 출력에 `원본 밖으로 나감`, `어느 부위에도 없습니다`, `찌그러집니다` 경고가 뜨면 해당 부위를 재생성/보완한 뒤 다시 실행한다.
+
+---
+
+## Stage 3. 필수 시각 검수 (Mandatory Rig Audit)
+
+자동 리깅 직후 생성된 4장의 확인 이미지를 **반드시 `read_file`로 열어 눈으로 확인**한다(건너뛰기 금지):
+- `확인-본.png` (+ `bone info`): 부위 누락/혼입, 본 방향(몸통·목·머리·팔·다리·머리카락), 잘못된 관통 본 확인.
+- `확인-대기.png`, `확인-눈.png`, `확인-고개.png`: 찢어짐/구멍, 눈 감김 시 흰자/동공 잔존, 고개 회전 시 이목구비 이탈 확인.
+
+> 레이어 그림 자체가 잘못 나뉜 경우(부위 혼입, 가려진 영역 파손)에는 본으로 억지 보정하지 말고 해당 파츠를 다시 만들거나 사용자에게 PSD 수정을 요청한다.
+
+---
+
+## Stage 4. Live2D급 애니메이팅 고도화 (Polish)
+
+**`spine2d-live2d-animating` 스킬**([SKILL.md](../spine2d-live2d-animating/SKILL.md) 및 [bone2d-mapping.md](../spine2d-live2d-animating/references/bone2d-mapping.md))을 적용해 자동 리깅의 뻣뻣한 움직임을 Live2D 수준으로 끌어올린다:
+1. **본·제약 교정**: 어긋난 관절 `moveBone` 보정, 발 고정 2본 `ik`, 2.5D 시차 `follow`(전경 `+110~130%`, 눈 `+75~85%`, 뒷머리/귀 `-40~-100%`), 재질별 `physics` 프리셋(앞머리/긴머리/치마/귀걸이/장식).
+2. **`대기` (Track 0, 3~4초 루프)**: 비대칭 호흡(들이쉬기 ~43% / 내쉬기 ~57%) + 계층별 2~6프레임 순차 오프셋(`골반 → 가슴 → 어깨 → 팔/손 → 머리 → 머리카락/옷`) + 부드러운 커브(`부드럽게`) + 루프 시작/끝 값·기울기 일치.
+3. **`눈깜빡임` (Track 1, 오버레이)**: 대기 클립과 분리, 빠른 감김 → 1~2f 닫힘 스쿼시 → 열림 오버슈트 → 안착 + 눈동자 미세 반동.
+4. **`둘러보기` / 표정 (Track 2)**: 시선 선행(3~5f) → 고개 후행 + 2.5D 시차 + 미세 기울임.
+
+모든 편집은 UTF-8 `.json` 파일로 저장해 `node "<BONE>" edit "<프로젝트>" "<편집.json>"`으로 원자적 적용한다.
+
+---
+
+## Stage 5. 재검증 루프 & 최종 내보내기 (Verify & Export)
+
+1. 고친 부위와 극단 프레임(호흡 정점, 눈 완전 감김, 고개 최대 회전)을 `bone render`로 다시 그려 **`read_file`로 직접 확인**한다. 결함이 남으면 Stage 4로 돌아가 수정한다.
+2. 모든 품질 게이트를 통과하면 최종 산출물을 생성한다:
+   - 영상: `node "<BONE>" movie "<프로젝트>" 결과.mp4 --anim 대기 --layers 눈깜빡임 --size 1080` (요청 시 `.gif`/`.webm`)
+   - Unity(요청 시): `node "<BONE>" export "<프로젝트>" "<출력폴더>" --scale 0.5`
+3. 사용자에게 **결과 폴더, 최종 영상 경로, 보정한 항목, 남은 한계(레이어 품질 등), 에디터 열기 명령(`bone open`)**을 간결히 보고한다.
