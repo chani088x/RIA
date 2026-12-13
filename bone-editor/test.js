@@ -363,6 +363,14 @@ try {
   const seen = o => { const { im } = p.render({ slots: ['몸'], size: 32, ...o }); return im.rgba[(16 * im.w + 16) * 4 + 3]; }; assert.equal(seen({}), 255); near(seen({ anim: 'a', t: .5 }), 128, 3); p.edit([{ op: 'remove', type: 'anim', names: 'a' }]); // slots를 골라도 애니메이션대로 그린다
   p.edit([{ op: 'bone', name: '척추', from: [0, 10], to: [0, 25] }, { op: 'bone', name: '목', parent: '척추', from: [0, 25], to: [0, 40] }, { op: 'slotBone', slots: '몸', bone: '척추' }, { op: 'bind', slots: '몸', gap: 6 }, { op: 'keys', anim: '흔들', bone: '목', rotate: [[0, 0], [.5, 30], [1, 0]], curve: '부드럽게' }]);
   assert.deepEqual(Object.keys(p.doc.skins.default.몸.몸.weights).sort(), ['목', '척추'].sort());
+  { // 가중치 붓: 가운데는 정한 값, 반지름 밖은 그대로, 합은 언제나 1
+    const was = structuredClone(p.doc), geo = () => p.doc.skins.default.몸.몸, v = B.worldVerts(p.doc, B.setupWorld(p.doc), B.setupWorld(p.doc), p.doc.slots.find(s => s.name === '몸'), geo()), old = geo().weights.목.slice();
+    p.edit([{ op: 'weight', slots: '몸', bone: '목', at: [v[0], v[1]], r: 8, value: .7 }]); const w = geo().weights; near(w.목[0], .7, .001);
+    w.목.forEach((k, i) => { near(k + w.척추[i], 1, .001); if (Math.hypot(v[i * 2] - v[0], v[i * 2 + 1] - v[1]) >= 8) near(k, old[i], 1e-9); });
+    p.edit([{ op: 'weight', slots: '몸', bone: 'root', at: [-50, 0], to: [50, 0], r: 200 }]); assert(geo().weights.root.every(k => k > .5), '처음 쓰는 본도 붙고, to까지 이은 선을 따라 칠해진다');
+    for (const [bad, why] of [[{ r: 0 }, /반지름/], [{ value: 2 }, /0부터 1/], [{ slots: '눈' }, /메시가 아닙니다/], [{ bone: '없음' }, /없음/]]) assert.throws(() => p.edit([{ op: 'weight', slots: '몸', bone: '목', at: [0, 0], r: 5, ...bad }]), why);
+    p.doc = was;
+  }
   p.save(at('p.bones.json')); const mesh = JSON.stringify(Project.open(at('p.bones.json')).doc.skins.default.몸.몸.weights);
   { // 폴더째 합쳐도 그림이 같다: 밑그림 밖까지 칠한 곱하기 레이어는 따로 남는다. 이름이 같은 레이어도 다시 넣을 때 바뀌지 않는다
     const one = (name, left, top, w, rgb, blend) => ({ name, left, top, w, h: w, rgb, blend }), shot = q => [...q.render({ box: [-20, 0, 20, 50], size: 50 }).im.rgba], far = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);

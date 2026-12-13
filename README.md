@@ -23,6 +23,8 @@ node illust2anim/i2a.js setup
 node illust2anim/i2a.js parts <부위 그림 폴더>
 ```
 
+여기서 나오는 것은 초벌입니다. 그림에 맞춘 [손질](illust2anim/README.md#쓰기)까지 해야 완성입니다.
+
 Unity용 패키지(`Bone2D.unitypackage`)는 [Releases](../../releases)에 있습니다.
 
 ## 검사

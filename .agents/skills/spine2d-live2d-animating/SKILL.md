@@ -46,7 +46,7 @@ description: >-
 ### Step 2. 2.5D 컨트롤러 & 물리 제약 구성
 - **2.5D 고개/상체**: `head_joystick` 본을 두고 부위별 Transform Constraint(`follow`) 시차 비율(양수/음수 믹스) 연결.
 - **발 고정 (전신일 때)**: `ik` 2본 제약으로 발 타깃을 `root`에 고정해 호흡·체중이동 시 무릎이 자연스럽게 굽히도록 설정.
-- **보조 물리 (Spine 4.2+ / `bone2d` `physics`)**: 앞머리(`inertia 0.62, strength 45, damping 0.88`), 긴 뒷머리(`inertia 0.72, strength 30, damping 0.84`), 치마/망토(`inertia 0.40, strength 80, damping 0.92`), 귀걸이(`inertia 0.78, strength 55, damping 0.80`).
+- **보조 물리 (Spine 4.2+ / `bone2d` `physics`)**: 앞머리(`inertia 0.62, strength 45, damping 0.12`), 긴 뒷머리(`inertia 0.72, strength 30, damping 0.16`), 치마/망토(`inertia 0.40, strength 80, damping 0.20`), 귀걸이(`inertia 0.78, strength 55, damping 0.20`). 여기 `damping`은 `bone2d` 값(클수록 빨리 멈춤)이다. Spine은 뜻이 반대라 1에서 뺀 값을 넣는다(0.12 → 0.88).
 - 수작업 루프 웨이브가 필요하면 **Dopesheet Offset** 방식(자식 본마다 진폭 1.2~1.5배 + 4~6f 지연 + 루프 경계 감싸기) 사용.
 
 ### Step 3. 핵심 애니메이션 제작 (트랙별 분리)

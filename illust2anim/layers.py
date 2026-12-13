@@ -28,9 +28,10 @@ def halve(img):
         if len(gaps):
             g = gaps[np.argmax(x[gaps + 1] - x[gaps])]
             if min(g + 1, len(x) - g - 1) > .15 * len(x): cut[y] = (x[g] + x[g + 1]) / 2
+    span = np.nonzero(a.any(0))[0]; cut[np.abs(cut - np.nanmedian(cut)) > .3 * (span[-1] - span[0])] = np.nan  # 신발 입구 같은 한쪽 안의 틈은 두 짝 사이가 아니다
     apart = rows[~np.isnan(cut[rows])]
     if len(apart) < .3 * len(rows): return None  # 겹쳐 있거나 긴 치마 속: 가를 수 없다
-    cut[rows] = np.interp(rows, apart, cut[apart])  # 붙어 있는 줄(허벅지 위)은 가까운 틈의 자리를 이어 쓴다
+    cut = np.interp(np.arange(a.shape[0]), apart, cut[apart])  # 붙어 있는 줄(허벅지 위)은 가까운 틈의 자리를 이어 쓴다
     left = np.arange(a.shape[1])[None, :] < cut[:, None]; one, two = img.copy(), img.copy()
     one[~left] = 0; two[left] = 0
     return one, two
@@ -56,8 +57,21 @@ def key_out(im, model):
         if key > 80:
             # 초록·자홍 같은 원색 배경: 큰 그림은 가장자리가 열 픽셀 넘게 배경색과 섞여 나온다.
             # 배경 가까운 띠에서는 배경색이 섞인 만큼만 투명하게 한다 (회색·검정 선은 그대로 불투명)
-            spill = np.clip((c[..., hi].min(-1) - c[..., ~hi].max(-1)) / key, 0, 1)
-            near = cv2.distanceTransform((d > 20).astype(np.uint8), cv2.DIST_L2, 3) <= max(4, min(h, w) // 50)
+            tint = c[..., hi].min(-1) - c[..., ~hi].max(-1); low = c[..., ~hi].max(-1); far = lambda on: cv2.distanceTransform(on.astype(np.uint8), cv2.DIST_L2, 3)
+            band = max(4, min(h, w) // 50)
+            # 머리카락 사이 좁은 틈은 순수한 배경색까지 가지 못한다. 배경에서 이어진 가늘고 많이 섞인 곳도 배경으로 쳐야 틈 둘레가 가장자리로 잡힌다. 넓으면 원래 그런 색의 옷이니 둔다
+            mix = ((tint > .2 * key) & (d > 20)).astype(np.uint8); mix &= 1 - cv2.morphologyEx(mix, cv2.MORPH_OPEN, np.ones((band, band), np.uint8))
+            _, lab = cv2.connectedComponents((mix | (d <= 20)).astype(np.uint8)); joined = np.isin(lab, np.unique(lab[d <= 20])) & (mix > 0)
+            depth = far((d > 20) & ~joined); near = depth <= band
+            # 부위가 원래 가진 색조(금발은 음수)를 근처 안쪽에서 재서 뺀다. 0으로 치면 배경색이 덜 빠져 테두리에 분홍빛이 남는다. 안쪽이 없는 가는 가닥은 부위 전체의 값을 쓴다
+            core = (depth > 5).astype(np.float32); size = (2 * band + 1,) * 2; n = cv2.blur(core, size)
+            own = np.minimum(np.where(n > .02, cv2.blur(tint * core, size) / np.maximum(n, 1e-6), np.median(tint[core > 0]) if core.any() else 0), 0) * np.clip((18 - depth) / 8, 0, 1)  # 깊은 안쪽의 흰 하이라이트를 섞인 색으로 보지 않게 가장자리에서만 쓴다
+            spill = np.clip((tint - own) / (key - own), 0, 1)
+            # 배경색이 섞이면 배경에 없는 색(자홍이면 초록)이 둘레보다 줄어든다. 줄지 않았으면 섞인 것이 아니라 원래 밝은 하이라이트다. 맨 가장자리는 둘레의 가장 밝은 값과, 안쪽은 평균과 견준다
+            if core.any():
+                top = cv2.dilate(np.where(core > 0, low, 0), np.ones(size, np.uint8)); mean = np.where(n > .02, cv2.blur(low * core, size) / np.maximum(n, 1e-6), top)
+                ref = top + (mean - top) * np.clip((depth - 3) / 4, 0, 1)
+                spill = np.minimum(spill, np.maximum(np.clip(1 - low / np.maximum(ref, 1), 0, 1), 1 - np.clip((ref - 140) / 50, 0, 1)))  # 견줄 안쪽이 없거나(가는 가닥) 어두우면(속눈썹, 짙은 옷) 이 판단은 쓰지 않는다
             a = np.where(d > 20, np.where(near, 1 - spill, 1), 0); inner = a >= 1
         edge = (a > 0) & ~inner; c[edge] = np.clip((c[edge] - bg * (1 - a[edge, None])) / a[edge, None], 0, 255)
         # Gemini는 오른쪽 아래 구석에 작은 ✦ 표시를 찍는다. 그 구석에만 있는 작은 덩어리는 부위가 아니다
@@ -69,6 +83,16 @@ def key_out(im, model):
         return np.dstack([c, a * 255]).round().astype(np.uint8)
     _, mask = model().inference(im.convert('RGB'))
     return np.dstack([c, np.asarray(mask.convert('L').resize(im.size, Image.LANCZOS))]).astype(np.uint8)
+
+
+def drop_specks(rgba):
+    """그림과 떨어진 희미한 자국(워터마크가 남은 것 등)을 지운다. 눈에 안 보여도 레이어의 범위를 넓혀서 본이 엉뚱한 곳에 심긴다."""
+    import cv2
+    a = rgba[..., 3]; n, lab, stat, _ = cv2.connectedComponentsWithStats((a > 8).astype(np.uint8), connectivity=8)
+    faint = np.ones(n, bool); faint[np.unique(lab[a > 100])] = False; faint[0] = False
+    faint &= stat[:, cv2.CC_STAT_AREA] < .5 * max((a > 100).sum(), 1)  # 볼터치처럼 원래 옅은 그림은 둔다
+    if not faint.all() and faint.any(): rgba[faint[lab]] = 0
+    return rgba
 
 
 def gather(folder, out):
@@ -98,12 +122,15 @@ def gather(folder, out):
         if im.size != (W, H):
             note = f'크기 {im.size[0]}×{im.size[1]} → {W}×{H}' + (', 가로세로 비율이 달라 찌그러집니다' if abs(im.width / im.height - W / H) > .02 * W / H else '')
             im = im.resize((W, H), Image.LANCZOS)
-        rgba = key_out(im, model)
+        rgba = drop_specks(key_out(im, model))
         body, _, wear = name.partition('-')  # '왼팔-소매': 팔 위에 입히는 옷. 번호가 없으면 팔 바로 앞에 둔다
         base = re.sub(r'^(왼|오른)', '', body); base = re.sub(r'[\s\d]+$', '', base)
-        pair = halve(rgba) if name in ('다리', '신발') else None  # 한 장으로 왔으면 좌우로 가른다
+        pair = halve(rgba) if name in ('다리', '신발', '신발-앞') else None  # 한 장으로 왔으면 좌우로 가른다
         for name, rgba in ((('오른' + name, pair[0]), ('왼' + name, pair[1])) if pair else ((name, rgba),)):
-            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': (ORDER.index(base) if base in ORDER else len(ORDER)) + (.5 if wear else 0), 'note': note})
+            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': ORDER.index('다리') - .5 if wear == '안감' else (ORDER.index(base) if base in ORDER else len(ORDER)) + (-.5 if wear.startswith('뒤') else .5 if wear else 0), 'note': note})
+    fronts = {i['name'][:-2] for i in items if i['name'].endswith('신발-앞')}
+    for i in items:
+        if i['name'] in fronts: i['rank'] = ORDER.index('다리') - .5  # 앞자락이 따로 있으면 신발은 다리 뒤로: 다리가 신발 속으로 들어간다
     # 파일 이름 앞에 번호가 다 있으면 그 순서(작은 수가 뒤), 아니면 기본 순서
     items.sort(key=(lambda i: i['num']) if all(i['num'] is not None for i in items) else (lambda i: i['rank']))
     psd = PSDImage.new(mode='RGBA', size=(W, H), depth=8); said = []

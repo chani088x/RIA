@@ -66,7 +66,10 @@ description: >-
 
 ---
 
-## Stage 4. Live2D급 애니메이팅 고도화 (Polish)
+## Stage 4. 손질: Live2D급 애니메이팅 고도화 (Mandatory Polish)
+
+**건너뛰기 금지.** Stage 2의 결과는 초벌이다. 손질하지 않은 것을 완성이라고 보고하거나 최종 영상으로 내보내지 않는다.
+손질은 파츠 폴더의 `다듬기.js`에 적는다(`i2a parts`와 `i2a rig`가 매번 이어서 실행한다). 그림마다 볼 것의 목록과 파일의 틀은 `illust2anim/skill/illust2anim/SKILL.md`의 3번, 끝까지 손질한 보기는 같은 폴더의 `다듬기-예시.js`에 있다.
 
 **`spine2d-live2d-animating` 스킬**([SKILL.md](../spine2d-live2d-animating/SKILL.md) 및 [bone2d-mapping.md](../spine2d-live2d-animating/references/bone2d-mapping.md))을 적용해 자동 리깅의 뻣뻣한 움직임을 Live2D 수준으로 끌어올린다:
 1. **본·제약 교정**: 어긋난 관절 `moveBone` 보정, 발 고정 2본 `ik`, 2.5D 시차 `follow`(전경 `+110~130%`, 눈 `+75~85%`, 뒷머리/귀 `-40~-100%`), 재질별 `physics` 프리셋(앞머리/긴머리/치마/귀걸이/장식).
@@ -74,7 +77,7 @@ description: >-
 3. **`눈깜빡임` (Track 1, 오버레이)**: 대기 클립과 분리, 빠른 감김 → 1~2f 닫힘 스쿼시 → 열림 오버슈트 → 안착 + 눈동자 미세 반동.
 4. **`둘러보기` / 표정 (Track 2)**: 시선 선행(3~5f) → 고개 후행 + 2.5D 시차 + 미세 기울임.
 
-모든 편집은 UTF-8 `.json` 파일로 저장해 `node "<BONE>" edit "<프로젝트>" "<편집.json>"`으로 원자적 적용한다.
+한두 곳을 시험할 때는 UTF-8 `.json` 파일로 저장해 `node "<BONE>" edit "<프로젝트>" "<편집.json>"`으로 적용하고, 맞으면 `다듬기.js`로 옮긴다. 프로젝트만 고치면 다음 `i2a rig`에서 사라진다.
 
 ---
 

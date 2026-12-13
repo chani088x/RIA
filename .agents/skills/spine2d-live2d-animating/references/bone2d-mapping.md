@@ -14,9 +14,10 @@
 | Slot 바인딩 / 블렌드 / 알파 / 이미지 교체 | `slotBone`, `setSlot`, `attach`, `gather` | `blend: "normal"\|"add"\|"multiply"\|"screen"\|"overlay"`, `color:[r,g,b,a]`, `att` |
 | Draw Order 변경 (셋업 / 타임라인) | `order`, `keys` (`order`) | `above`, `below` |
 | Mesh & 격자 Mesh & 자동 웨이트 | `mesh`, `grid`, `bind`, `unbind` | `gap`(정점 간격 px), `cols`, `rows`, `bones` |
+| Weights 붓 (한 곳만 본에 더 붙이기/떼기) | `weight` | `{ "op":"weight", "slots":"하의", "bone":"골반", "at":[x,y], "to":[x,y], "r":80, "value":1 }` (허리처럼 몸에 붙은 자리를 붙잡거나, 늘어진 곳만 흔들 때) |
 | **2-Bone IK (발 고정 / 팔꿈치)** | `ik` | `{ "op":"ik", "bone":"왼다리2", "count":2 }` → 타깃 본 자동 생성 |
 | **Transform Constraint (2.5D 시차/음수 믹스)** | `follow`, `setCon` | `{ "op":"follow", "bone":"뒷머리", "target":"얼굴컨트롤", "mix":[0, -0.5, 0] }` (`[회전, 이동, 크기]`) |
-| **Spine 4.2 Physics Constraint** | `physics`, `setCon` | `{ "op":"physics", "bone":"앞머리1", "inertia":0.65, "strength":45, "damping":0.88, "gravity":0.2, "wind":0.05 }` |
+| **Spine 4.2 Physics Constraint** | `physics`, `setCon` | `{ "op":"physics", "bone":"앞머리1", "inertia":0.65, "strength":45, "damping":0.12, "gravity":0.2, "wind":0.05 }` |
 | **Path Constraint (리본/긴머리/입)** | `path`, `setCon` | `{ "op":"path", "bone":"리본1" }` |
 | **Clipping Mask (눈동자/입 클리핑)** | `clip` | `{ "op":"clip", "slot":"왼흰자", "points":[[x,y],...], "end":"왼눈동자" }` |
 | **Keyframe & Graph Curves** | `keys` | `rotate`, `translate`, `scale`, `shear`, `color`, `att`, `order`, `curve`: `"선형"\|"부드럽게"\|"가속"\|"감속"\|"튕김"\|"계단"` |
@@ -62,11 +63,13 @@
 ```
 
 ### D. 머리카락 / 치마 / 액세서리 물리 프리셋 (`physics`)
+> **`damping`은 Spine과 뜻이 반대다.** `bone2d`는 1/60초마다 속도를 없애는 비율, Spine은 남기는 비율이다. Spine 값은 1에서 빼서 넣는다(0.88 → 0.12). 그대로 넣으면 굳어서 제자리로 오는 데 10초 넘게 걸리고, 반복되는 지점에서 튄다.
+
 ```json
 [
-  { "op": "physics", "bone": "앞머리1", "inertia": 0.62, "strength": 45, "damping": 0.88, "gravity": 0.15, "wind": 0.02 },
-  { "op": "physics", "bone": "뒷머리1", "inertia": 0.72, "strength": 30, "damping": 0.84, "gravity": 0.25, "wind": 0.06 },
-  { "op": "physics", "bone": "귀걸이L", "inertia": 0.78, "strength": 55, "damping": 0.80, "gravity": 0.50, "wind": 0.04 }
+  { "op": "physics", "bone": "앞머리1", "inertia": 0.62, "strength": 45, "damping": 0.12, "gravity": 0.15, "wind": 0.02 },
+  { "op": "physics", "bone": "뒷머리1", "inertia": 0.72, "strength": 30, "damping": 0.16, "gravity": 0.25, "wind": 0.06 },
+  { "op": "physics", "bone": "귀걸이L", "inertia": 0.78, "strength": 55, "damping": 0.20, "gravity": 0.50, "wind": 0.04 }
 ]
 ```
 

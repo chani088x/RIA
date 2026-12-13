@@ -80,6 +80,15 @@ const OPS = {
     for (const c of list) { if (!c.geo.uvs) E.outline(c, P.alpha(c.att.image), a.gap); E.bind(E.attOf(c.slot.name, a.skin), names); }
     return `${list.length}개. ${list.slice(0, 20).map(c => `${c.slot.name}: ${Object.keys(c.geo.weights || {}).join('+')}`).join(' / ')}`;
   } },
+  weight: { help: '메시의 한 부분이 본을 얼마나 따를지 정하기(가중치 붓). {slots, bone, at:[x,y], to?:[x,y], r: 반지름, value?: 0~1, skin?}. 가운데는 value(기본 1)만큼, 반지름에서 원래대로. to를 주면 at에서 to까지 이은 선의 둘레다. 천이 몸에 붙은 자리를 붙잡거나 늘어진 곳만 흔들 때 쓴다', run(E, a, P) {
+    bone(E, a.bone); const at = point(a.at, 'at'), to = a.to ? point(a.to, 'to') : at, value = finite(a.value ?? 1, 'value'), setup = setupWorld(P.doc);
+    if (!(a.r > 0)) fail('r(반지름)은 0보다 커야 합니다'); if (value < 0 || value > 1) fail('value는 0부터 1까지입니다');
+    for (const c of some(pics(E, a, P))) {
+      if (!c.att.uvs) fail(`'${c.slot.name}'은(는) 메시가 아닙니다. mesh나 bind를 먼저 쓰세요`);
+      const v = worldVerts(P.doc, setup, setup, c.slot, c.att), n = v.length / 2, w = c.geo.weights ||= { [c.slot.bone]: Array(n).fill(1) }; w[a.bone] ||= Array(n).fill(0);
+      for (let i = 0; i < n; i++) { const d = Geom.distSeg(v[i * 2], v[i * 2 + 1], ...at, ...to) / a.r; if (d < 1) Geom.setWeight(w, a.bone, i, w[a.bone][i] + (value - w[a.bone][i]) * (1 - d * d) ** 2); }
+    }
+  } },
   unbind: { help: '본 연결을 없애기. {slots, skin?}', run(E, a, P) { for (const c of some(pics(E, a, P))) delete c.geo.weights; } },
   ik: { help: '본이 타깃을 향해 뻗게 하기. {bone, count?: 1|2}. 2면 부모까지 두 본(팔꿈치, 무릎). 타깃 본이 새로 생긴다', run(E, a) { bone(E, a.bone); const k = E.createIk(a.bone, a.count || 2); return `제약 '${k.name}', 타깃 본 '${k.target}'`; } },
   follow: { help: '본이 다른 본에 붙은 것처럼 따라가게 하기. {bone, target, mix?:[회전,이동,크기]}', run(E, a) { bone(E, a.bone); bone(E, a.target); const k = E.createFollow(a.bone, a.target); if (a.mix) k.mix = a.mix; return `제약 '${k.name}'`; } },

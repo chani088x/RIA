@@ -43,6 +43,7 @@ Rules:
 | `오른흰자.png` | 캐릭터 오른쪽 눈(화면 왼쪽) 흰자만 | `the white sclera of the character's right eye (viewer's left) only, with the iris and pupil removed and filled clean white, slightly extended under the eyelashes` |
 | `왼눈동자.png` | 캐릭터 왼쪽(화면 오른쪽) 홍채·동공·하이라이트와 자신의 테두리선. 눈꺼풀에 잘린 위아래까지 완전한 원형 | `the iris, pupil, eye highlights and the iris's own outline of the character's left eye (viewer's right) as a complete round shape, extending the top and bottom parts cut off by the eyelids` |
 | `오른눈동자.png` | 캐릭터 오른쪽(화면 왼쪽) 홍채·동공·하이라이트와 자신의 테두리선 | `the iris, pupil, eye highlights and the iris's own outline of the character's right eye (viewer's left) as a complete round shape, extending the top and bottom parts cut off by the eyelids` |
+| `왼눈동자-빛.png` / `오른눈동자-빛.png` | 하얀 반사광이 따로 있을 때만. 눈동자와 함께 눈 모양 안에서만 보인다 | `only the white catchlight of the character's left/right eye (viewer's right/left)` |
 | `왼속눈썹.png` | 캐릭터 왼쪽(화면 오른쪽) **위 속눈썹 덩어리만**. 눈동자 테두리선, 눈 둘레의 가는 선, 쌍꺼풀 선은 뺀다 | `only the thick upper eyelash mass of the character's left eye (viewer's right), including the pointed outer corner; exclude the iris outline, thin eye contour lines, eyelid crease, lower lashes and eyebrow` |
 | `왼아래속눈썹.png` | 캐릭터 왼쪽(화면 오른쪽) 아래 속눈썹만. 깜빡일 때 위로 올라온다 | `only the lower eyelash line of the character's left eye (viewer's right); exclude the upper eyelashes, iris outline and eyelid crease` |
 | `오른속눈썹.png` | 캐릭터 오른쪽(화면 왼쪽) **위 속눈썹 덩어리만**. 눈동자 테두리선, 눈 둘레의 가는 선, 쌍꺼풀 선은 뺀다 | `only the thick upper eyelash mass of the character's right eye (viewer's left), including the pointed outer corner; exclude the iris outline, thin eye contour lines, eyelid crease, lower lashes and eyebrow` |
@@ -62,7 +63,11 @@ Rules:
 | `왼팔.png` / `오른팔.png` | 어깨~손끝(소매·장갑 포함). 어깨는 옷 안쪽까지 둥글게(Ball-and-Socket) 연장 | `the character's left/right arm (viewer's right/left) from shoulder to fingertips including sleeve and hand, extending the rounded shoulder joint under the torso` |
 | `하의.png` | 치마·바지. 상의·팔에 가린 허리 상단까지 연장 | `skirt/pants only, extending the waist area hidden under the top and arms` |
 | `왼다리.png` / `오른다리.png` | 다리 하나씩(양말 포함). 하의 안쪽과 겹친 부분 연장 | `the character's left/right leg (viewer's right/left) including socks/barefoot, extending upper thigh inside the pants/skirt` |
-| `왼신발.png` / `오른신발.png` | 신발 하나씩 | `the character's left/right shoe (viewer's right/left) only` |
+| `하의-안감.png` | 밑단 안쪽으로 보이는 치마 뒷면(있을 때만). 다리 뒤에 놓인다 | `only the inner back side of the skirt visible below the front hem, continued behind the legs` |
+| `왼신발.png` / `오른신발.png` | 발목 입구부터 밑창까지 전체. 입구 안은 어둡게 | `the character's left/right shoe (viewer's right/left), complete from the cuff to the sole, with the leg removed and the inside of the opening painted as a dark shadow` |
+| `왼신발-앞.png` / `오른신발-앞.png` | **부츠면 필수.** 원본이 아니라 받은 `신발.png`를 첨부해서 입구 안쪽과 뒤 테두리만 지운다. 순서가 `신발 → 다리 → 신발-앞`이 되어 다리가 속으로 들어간다 | 지시문 전체는 `illust2anim/나노바나나-레이어분할.md`에 있다 |
+| `상의-옷깃.png`, `하의-뒤자락.png` 등 | 늘어진 천. 이름에 깃·리본·넥타이·스카프·망토·자락·프릴·레이스가 들어가면 천처럼 흔들린다. 밑옷에서는 지우고 이어 그린다 | `only the shirt collar / the loose back flap of the skirt, completing hidden areas` |
+| `왼다리-고리.png`, `상의-지퍼고리.png` 등 | 매달린 단단한 것. 이름에 고리·방울·펜던트·열쇠·지퍼가 들어가면 휘지 않고 추처럼 흔들린다 | `only the thin strap and metal clip, extending the top end a little upward` |
 | `꼬리.png` / `날개.png` / `소품.png` | 있을 때만. 연결부 연장 | `the character's tail/wings/held prop ({구체적 묘사}) only, completing hidden areas` |
 
 ---

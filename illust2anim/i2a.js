@@ -14,6 +14,7 @@ const HELP = `부위별로 나눈 그림으로 움직이는 캐릭터 만들기
   i2a rig <폴더>                        layers.psd를 손으로 고친 뒤, 본과 애니메이션만 다시 만듭니다
         --keep             본과 애니메이션은 두고 그림만 바꿉니다
 
+  손질(필수): 자동으로 만든 것은 초벌입니다. 폴더의 다듬기.js에 이 그림에 맞는 고침을 적어 두면 parts와 rig가 매번 이어서 실행합니다
   결과(같은 폴더): <폴더 이름>.bones.json(뼈대 에디터로 엽니다), layers.psd, 확인-*.png, 대기.mp4
   레이어 이름: ${Object.keys(TAGS).join(', ')} (좌우가 있으면 앞에 '왼', '오른'. 캐릭터 기준)`;
 const fail = m => { throw new Error(m); };
@@ -56,21 +57,28 @@ function build(dir, { keep } = {}) {
   const psd = path.join(dir, 'layers.psd'), name = path.basename(path.resolve(dir)).replace(/-anim$/, ''), file = path.join(dir, `${name}.bones.json`);
   if (!fs.existsSync(psd)) fail(`${psd}이(가) 없습니다. 부위 그림이 든 폴더로 i2a parts를 실행해 주세요`);
   const { size: [W, H], parts } = partsOf(psd);
+  const kept = keep && fs.existsSync(file), touch = path.join(dir, '다듬기.js'), touched = fs.existsSync(touch);
   let p;
-  if (keep && fs.existsSync(file)) { p = Project.open(file); console.log(p.add([psd]).join('\n')); }
+  if (kept) { p = Project.open(file); console.log(p.add([psd]).join('\n')); }
   else { p = new Project(); p.add([psd]); console.log(rig(p, parts.filter(q => p.doc.images[q.name]), [W, H]).join('\n')); }
   p.save(file);
+  // 여기까지는 초벌이다. 이 그림에만 맞는 손질은 폴더의 다듬기.js에 두고, 다시 만들 때마다 이어서 실행한다(--keep은 손질한 본을 그대로 두므로 빼고)
+  if (touched && !kept) { console.log('손질: 다듬기.js'); if (run(process.execPath, [path.resolve(touch), path.resolve(file), BONE])) fail('다듬기.js를 끝까지 실행하지 못했습니다. 프로젝트는 손질하기 전의 초벌입니다'); p = Project.open(file); }
+  const bad = require('./check.js').check(p.doc); console.log(bad.length ? `움직임 검사에서 걸린 것:\n  ${bad.join('\n  ')}` : '움직임 검사 통과');
   // 에이전트와 사람이 눈으로 볼 것들
   const cli = path.join(BONE, 'cli.js'), anims = Object.keys(p.doc.anims), bg = ['--background', '#c8ccd4', '--overwrite'];
   const render = (out, ...a) => run(process.execPath, [cli, 'render', file, path.join(dir, out), ...a, ...bg], { stdio: 'ignore' });
   const f = parts.find(q => q.tag === 'face'), head = f ? [`--box=${[f.box[0] - W / 2 - (f.box[2] - f.box[0]) * .7, H - f.box[3] - (f.box[3] - f.box[1]) * .5, f.box[2] - W / 2 + (f.box[2] - f.box[0]) * .7, H - f.box[1] + (f.box[3] - f.box[1]) * .6].map(Math.round).join(',')}`] : [];
+  const { duration } = require(path.join(BONE, 'runtime.js')), quarter = a => [0, 1, 2, 3].map(i => i * duration(p.doc.anims[a]) / 4); // 손질하면 길이와 깜빡이는 때가 달라진다
+  const fade = Object.values(p.doc.anims.눈깜빡임?.slots || {}).map(s => s.color).find(Boolean) || [], shut = fade.findIndex(k => k.v[3] < .05), blink = shut > 0 ? [0, fade[shut - 1].t * .34 + fade[shut].t * .66, fade[shut].t + .01] : [0, 1.36, 1.43];
   render('확인-본.png', '--size', '1400', '--bones');
-  if (anims.includes('대기')) render('확인-대기.png', '--size', '1600', '--anim', '대기', '--times', '0,1,2,3');
-  if (anims.includes('눈깜빡임')) render('확인-눈.png', '--size', '1500', '--anim', '눈깜빡임', '--times', '0,1.36,1.43', ...head);
-  if (anims.includes('둘러보기')) render('확인-고개.png', '--size', '1500', '--anim', '둘러보기', '--times', '1,2,3', ...head);
+  if (anims.includes('대기')) render('확인-대기.png', '--size', '1600', '--anim', '대기', '--times', quarter('대기').join());
+  if (anims.includes('눈깜빡임')) render('확인-눈.png', '--size', '1500', '--anim', '눈깜빡임', '--times', blink.join(), ...head);
+  if (anims.includes('둘러보기')) render('확인-고개.png', '--size', '1500', '--anim', '둘러보기', '--times', quarter('둘러보기').slice(1).join(), ...head);
   if (anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '대기.mp4'), '--anim', '대기', '--layers', anims.filter(a => ['눈깜빡임', '둘러보기'].includes(a)).join(','), '--size', '1440', ...bg]);
   for (const a of ['인사', '점프', '갸웃']) if (anims.includes(a)) run(process.execPath, [cli, 'movie', file, path.join(dir, `${a}.mp4`), '--anim', a, '--layers', anims.includes('눈깜빡임') ? '눈깜빡임' : '', '--size', '1440', ...bg]);
   console.log(`\n만든 것: ${file}\n에디터로 열기: node "${cli}" open "${file}"`);
+  if (!touched) console.log(`\n아직 초벌입니다. 손질은 필수입니다: 확인-*.png와 영상을 보고 이 그림의 포즈와 옷에 맞는 고침을 ${touch}에 적은 뒤 i2a rig로 다시 만드세요.\n방법: ${path.join(__dirname, 'skill', 'illust2anim', 'SKILL.md')}의 3번, 보기: 같은 폴더의 다듬기-예시.js`);
 }
 
 async function main() {
