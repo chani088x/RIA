@@ -79,13 +79,18 @@ function rig(p, parts, [W, H]) {
   const flat = (name, parent, at, len) => bone(name, parent, at, [at[0] + len, at[1]]); // 오른쪽을 보는 짧은 본: 가로·세로 배율이 화면과 맞는다
   flat('이목구비', '머리', [F.cx, F.cy], F.w / 4);
   put(HEAD.flatMap(t => all(t)), '머리'); put(FEATURES.flatMap(t => all(t)), '이목구비');
+  flat('얼굴 본', '머리', [F.cx, F.cy], F.w / 4); put(all('face'), '얼굴 본'); // 고개를 돌리면 얼굴 살도 이목구비를 따라간다
   const eyes = [];
+  // 눈 기울기: 두 눈 중심을 잇는 선. 눈·눈꺼풀 본을 이 방향으로 눕혀야 감을 때 속눈썹이 눈 모양을 따라 내려온다
+  const ec = ['l', 'r'].map(sd => union([...all('eyewhite', sd), ...all('irides', sd)]) || union(all('eyelash', sd))).filter(Boolean).sort((p, q) => p.cx - q.cx);
+  const th = ec.length === 2 ? Math.atan2(ec[1].cy - ec[0].cy, ec[1].cx - ec[0].cx) : 0, tilt = (name, parent, at, len) => bone(name, parent, at, [at[0] + len * Math.cos(th), at[1] + len * Math.sin(th)]);
   for (const side of ['l', 'r', '']) {
     const white = all('eyewhite', side), iris = all('irides', side), lash = all('eyelash', side), line = all('eyeline', side), E = union([...white, ...iris]) || union(lash);
     if (!E) continue;
-    const pre = { l: '왼', r: '오른', '': '' }[side], eye = flat(`${pre}눈`, '이목구비', [E.cx, E.cy], E.w / 2), look = flat(`${pre}시선`, eye, [E.cx, E.cy], E.w / 4), lid = flat(`${pre}눈꺼풀`, '이목구비', [E.cx, E.t], E.w / 2);
-    put(white, eye); put(line, eye); put(iris, look); put(lash, lid); // 테두리선은 눈과 함께 접히고, 속눈썹만 내려온다
-    eyes.push({ eye, look, lid, E, hide: names([...white, ...iris, ...line]) });
+    const pre = { l: '왼', r: '오른', '': '' }[side], at = flat(`${pre}눈자리`, '이목구비', [E.cx, E.cy], E.w / 2), eye = tilt(`${pre}눈`, at, [E.cx, E.cy], E.w / 2), look = flat(`${pre}시선`, eye, [E.cx, E.cy], E.w / 4), lid = tilt(`${pre}눈꺼풀`, at, [E.cx, E.t], E.w / 2); // 눈자리: 고개 돌리기가 쓰는 본. 깜빡임이 쓰는 눈·눈꺼풀과 키가 겹치지 않는다
+    put(white, eye); put(line, eye); put(iris, look); put(lash, lid);
+    const low = all('lower lash', side), under = low.length ? tilt(`${pre}아래눈꺼풀`, at, [E.cx, E.b], E.w / 2) : null; put(low, under); // 아래 속눈썹: 감을 때 조금 올라와 윗속눈썹과 만난다 // 테두리선은 눈과 함께 접히고, 속눈썹만 내려온다
+    eyes.push({ at, eye, look, lid, under, E, hide: names([...white, ...iris, ...line]) });
   }
   for (const q of all('earwear')) { bone(`${q.name} 본`, '머리', [q.cx, q.t], [q.cx, q.b]); put([q], `${q.name} 본`); ops.push({ op: 'physics', bone: `${q.name} 본`, strength: 80, damping: .85 }); }
 
@@ -114,37 +119,95 @@ function rig(p, parts, [W, H]) {
   const smooth = '부드럽게', move = (name, dx, dy) => { const par = p.doc.bones.find(b => b.name === name).parent, a = -(angle[par] || 0); return [round(dx * Math.cos(a) - dy * Math.sin(a)), round(dx * Math.sin(a) + dy * Math.cos(a))]; };
   const key = (anim, boneName, prop, list) => ({ op: 'keys', anim, bone: boneName, [prop]: list, curve: smooth });
   const wave = (len, amp, shift = 0, n = 8) => Array.from({ length: n + 1 }, (_, i) => [round(len * i / n * 100) / 100, round(amp * Math.sin(2 * Math.PI * (i / n - shift)) * 100) / 100]);
+  const lag = .07, late = (list, d = lag) => list.map(([s, v], i) => [i && i < list.length - 1 ? round((s + d) * 100) / 100 : s, v]); // 겹침: 한 단계 늦는 시간(30fps에서 2장). 처음과 끝 키는 그대로 둔다
   const idle = [], L = 4;
-  idle.push(key('대기', '몸통', 'scale', [[0, 1, 1], [L * .45, 1.012, 1.008], [L, 1, 1]]), key('대기', '골반', 'rotate', wave(L, .5, .1, 4)), key('대기', '머리', 'rotate', wave(L, 1.1, .3, 4)), key('대기', '목', 'rotate', wave(L, .5, .2, 4)));
+  // 깊은 숨: 몸이 커지지 않고 상체가 위아래로 오르내린다(들이쉴 때 올라가고 내쉰 뒤 살짝 내려앉음), 골반과 상체가 반대로 기우는 S자 흔들림, 목 → 머리 순으로 늦게 따라온다
+  idle.push(key('대기', '몸통', 'translate', [[0, 0], [L * .42, .035 * u], [L * .8, -.006 * u], [L, 0]].map(([t, y]) => [round(t * 100) / 100, ...move('몸통', 0, y)])), key('대기', '골반', 'rotate', wave(L, 1.5, .1, 8)), key('대기', '몸통', 'rotate', wave(L, -1.9, .16, 8)), key('대기', '목', 'rotate', wave(L, .7, .24, 8)), key('대기', '머리', 'rotate', wave(L, 1.6, .32, 8)));
   if (legs.length) { // 발은 그대로 두고 골반이 숨에 맞춰 살짝 내려앉고 좌우로 실린다
-    const leg = Math.max(...all('legwear').map(q => q.h)), sway = wave(L, leg * .012, .1, 4), sink = wave(L / 2, leg * .004, .25, 2);
-    idle.push(key('대기', '골반', 'translate', sway.map(([t, x], i) => [t, ...move('골반', x, i % 2 ? sink[1][1] - leg * .004 : 0)])));
+    const leg = Math.max(...all('legwear').map(q => q.h)), sway = wave(L, leg * .022, .1, 4), sink = wave(L / 2, leg * .006, .25, 2);
+    idle.push(key('대기', '골반', 'translate', sway.map(([t, x], i) => [t, ...move('골반', x, i % 2 ? sink[1][1] - leg * .006 : 0)])));
   }
-  arms.forEach(([a, b], i) => idle.push(key('대기', a, 'rotate', wave(L, .9, .15 + i * .5, 4)), key('대기', b, 'rotate', wave(L, .7, .3 + i * .5, 4))));
-  tails.forEach(([a, b]) => idle.push(key('대기', a, 'rotate', wave(L, 4, 0, 4)), key('대기', b, 'rotate', wave(L, 6, .2, 4))));
-  strands.forEach(({ chain }, i) => chain.forEach((b, j) => idle.push(key('대기', b, 'rotate', wave(L, .8 + .7 * j, .13 * i + .18 * j, 4)))));
-  if (T) idle.push({ op: 'deform', anim: '대기', slots: names(all('topwear')), t: 0, at: [0, 0], r: 0 }, { op: 'deform', anim: '대기', slots: names(all('topwear')), t: L * .45, at: [T.cx, T.t - T.h * .3].map(round), r: round(T.w * .6), scale: 1.025, curve: smooth }, { op: 'deform', anim: '대기', slots: names(all('topwear')), t: L, at: [0, 0], r: 0 });
+  arms.forEach(([a, b], i) => idle.push(key('대기', a, 'rotate', wave(L, 2, .2 + i * .5, 8)), key('대기', b, 'rotate', wave(L, 1.8, .32 + i * .5, 8))));
+  tails.forEach(([a, b]) => idle.push(key('대기', a, 'rotate', wave(L, 6, 0, 8)), key('대기', b, 'rotate', wave(L, 10, .3, 8))));
+  strands.forEach(({ chain }, i) => chain.forEach((b, j) => idle.push(key('대기', b, 'rotate', wave(L, 1.3 + 1.1 * j, .13 * i + .18 * j, 8)))));
   p.edit(idle);
 
   if (eyes.length) { // 눈꺼풀이 내려오고 눈이 납작해지며 사라진다
     const t = [0, 1.3, 1.39, 1.47, 1.6, 3], shut = [0, 0, 1, 1, 0, 0], blink = [];
-    for (const { eye, lid, E, hide } of eyes) {
-      blink.push(key('눈깜빡임', eye, 'scale', t.map((s, i) => [s, 1, shut[i] ? .08 : 1])), key('눈깜빡임', lid, 'translate', t.map((s, i) => [s, ...move(lid, 0, shut[i] ? -E.h * .55 : 0)])), key('눈깜빡임', lid, 'scale', t.map((s, i) => [s, 1, shut[i] ? .55 : 1])));
+    const H = Math.max(...eyes.map(e => e.E.h)); // 양쪽 속눈썹이 같은 거리만큼 움직인다
+    for (const { eye, lid, under, hide } of eyes) {
+      const drop = H * (under ? .62 : .5), up = H * .12;
+      if (under) blink.push(key('눈깜빡임', under, 'translate', t.map((s, i) => [s, ...move(under, shut[i] ? -up * Math.sin(th) : 0, shut[i] ? up * Math.cos(th) : 0)])), key('눈깜빡임', under, 'scale', t.map((s, i) => [s, 1, shut[i] ? .6 : 1])));
+      blink.push(key('눈깜빡임', eye, 'scale', t.map((s, i) => [s, 1, shut[i] ? .08 : 1])), key('눈깜빡임', lid, 'translate', t.map((s, i) => [s, ...move(lid, shut[i] ? drop * Math.sin(th) : 0, shut[i] ? -drop * Math.cos(th) : 0)])), key('눈깜빡임', lid, 'scale', t.map((s, i) => [s, 1, shut[i] ? .55 : 1])));
       if (hide.length) blink.push({ op: 'keys', anim: '눈깜빡임', slot: hide, color: t.map((s, i) => [s, 1, 1, 1, shut[i] ? 0 : 1]) });
     }
     p.edit(blink);
   }
 
   { // 고개 돌리기: 앞에 있는 것일수록 많이 움직여서 입체처럼 보인다
-    const d = F.w * .05, t = [0, 1, 2, 3, 4], dir = [0, -1, 0, 1, 0], look = [];
-    const slide = (name, k) => look.push(key('둘러보기', name, 'translate', t.map((s, i) => [s, ...move(name, dir[i] * d * k, 0)])));
-    slide('이목구비', 1);
-    for (const e of eyes) slide(e.look, .6);
-    if (all('front hair').length) slide('앞머리 본', .5);
-    if (all('side hair').length) slide('옆머리 본', .3);
-    if (all('back hair').length) slide('뒷머리 본', -.4);
-    look.push(key('둘러보기', '머리', 'rotate', t.map((s, i) => [s, -dir[i] * 2])));
+    // 반대로 살짝 갔다가(예비) 돌리고, 지나쳤다 정착해 머문다. 눈이 먼저 가고 목 → 머리 → 머리카락 순으로 늦게 따라온다
+    const d = F.w * .07, look = [], turn = [[0, 0], [.14, .08], [.48, -1.08], [.64, -1], [1.5, -1], [1.64, -1.06], [2.12, 1.08], [2.28, 1], [3.2, 1], [3.34, 1.06], [3.78, -.05], [4, 0]];
+    const amt = v => Math.min(1, Math.abs(v)), track = (name, prop, f, delay = 0) => look.push(key('둘러보기', name, prop, late(turn, delay).map(([s, v]) => [s, ...f(v)])));
+    const slide = (name, k, delay) => track(name, 'translate', v => move(name, v * d * k, 0), delay);
+    slide('이목구비', 1, lag);
+    if (all('face').length) slide('얼굴 본', .6, lag);
+    for (const e of eyes) { // 얼굴 가장자리에 가까운 눈은 그쪽으로 덜 가고 가로로 눌린다: 눈이 얼굴 밖으로 나가지 않는다
+      let fl = Infinity, fr = -Infinity;
+      for (const q of all('face')) q.each((x, y) => { if (y <= e.E.t && y >= e.E.b) { fl = Math.min(fl, x); fr = Math.max(fr, x); } });
+      if (fl > fr) { fl = F.l; fr = F.r; }
+      const keep = v => v ? clamp((v < 0 ? e.E.l - fl : fr - e.E.r) * .6 / d, 0, 1) : 1; // 갈 수 있는 비율
+      track(e.at, 'translate', v => move(e.at, v * d * (keep(v) - 1), 0), lag); track(e.at, 'scale', v => [round((1 - .2 * (1 - keep(v)) * amt(v)) * 100) / 100, 1], lag);
+      track(e.look, 'translate', v => move(e.look, v * d * .6 * keep(v), 0), -lag); // 시선이 고개보다 먼저 간다
+    }
+    if (all('front hair').length) slide('앞머리 본', .8, lag * 2);
+    if (all('side hair').length) slide('옆머리 본', .3, lag * 2);
+    if (all('back hair').length) slide('뒷머리 본', -.4, lag * 2);
+    track('목', 'rotate', v => [-v * 2]); track('머리', 'rotate', v => [-v * 5], lag); // 머리 전체가 목과 함께 기운다
+    if (all('face').length) track('얼굴 본', 'scale', v => [round((1 - .04 * amt(v)) * 100) / 100, 1], lag); // 돌아간 얼굴은 가로로 조금 좁아 보인다
+    if (T) { // 몸통도 조금 늦게 따라 돈다: 옷 가운데(지퍼·무늬)를 도는 쪽으로 밀고 가장자리는 두면 돌아간 것처럼 보인다. 한 장짜리라 살짝만
+      const slots = names(all('topwear')), at = [T.cx, T.cy].map(round), r = round(T.w * .8);
+      for (const [s, v] of late(turn, lag * 2)) look.push(v ? { op: 'deform', anim: '둘러보기', slots, t: s, at, r, move: [round(v * T.w * .06), 0], curve: smooth } : { op: 'deform', anim: '둘러보기', slots, t: s, at: [0, 0], r: 0 });
+      track('몸통', 'scale', v => [1, round((1 - .025 * amt(v)) * 1000) / 1000], lag * 2); // 돌아간 몸은 가로로 조금 좁아 보인다
+      for (const [arm] of arms) { // 어깨와 팔: 앞으로 나오는 쪽 어깨는 가운데로 많이, 뒤로 가는 쪽은 조금 당겨지고, 팔은 한 박자 늦게 돌림을 따라 흔들린다
+        const out = Math.cos(angle[arm]) >= 0 ? 1 : -1;
+        track(arm, 'translate', v => move(arm, -out * amt(v) * T.w * (v * out < 0 ? .035 : .012), 0), lag * 2); track(arm, 'rotate', v => [round(-v * 2.5 * 100) / 100], lag * 3);
+      }
+    }
     p.edit(look);
+  }
+  { // 모션: 인사(손 흔들기), 점프, 갸웃(고개를 기울이고 꼬리를 살랑)
+    // 애니메이션 원칙: 예비 동작(반대로 살짝 갔다가), 지나쳤다 돌아오는 정착, 뿌리가 먼저·끝이 나중(겹침), 눌림과 늘어남(부피 유지). 가감속은 smooth 곡선, 머리카락·꼬리 끌림은 물리가 맡는다
+    const deg = (to, from) => { let v = (to - from) * 180 / Math.PI; while (v > 180) v -= 360; while (v < -180) v += 360; return v; };
+    const rot = (anim, name, list) => key(anim, name, 'rotate', list), acts = [];
+    const squash = (anim, list) => key(anim, '몸통', 'scale', list.map(([s, v]) => [s, v, round(100 / v) / 100])); // 세로로 눌린 만큼 가로로 퍼진다
+    const arm = arms.find(([n]) => n.startsWith('오른')) || arms[0];
+    if (arm) { // 팔을 살짝 내렸다가 바깥쪽 위로 들고(지나쳤다 정착) 아래팔을 흔든다. 흔들기는 갈수록 작아진다
+      const [a, b] = arm, out = Math.cos(angle[a]) >= 0 ? 1 : -1, up = deg(out > 0 ? .9 : Math.PI - .9, angle[a]), bend = -out * 25, w = 22;
+      const body = [[0, 0], [.15, -1], [.45, 1.4], [.6, 1], [1.9, 1], [2.15, -.3], [2.4, 0]];
+      acts.push(rot('인사', a, [[0, 0], [.15, -up * .07], [.45, up * 1.08], [.6, up], [1.9, up], [2.15, -up * .04], [2.4, 0]]));
+      acts.push(rot('인사', b, [[0, 0], [.22, -bend * .3], [.52, bend * 1.3], [.7, bend + w], [.92, bend - w], [1.14, bend + w * .9], [1.36, bend - w * .8], [1.58, bend + w * .6], [1.8, bend], [2.0, bend * .5], [2.25, -bend * .12], [2.4, 0]]));
+      acts.push(rot('인사', '몸통', body.map(([s, v]) => [s, out * v * 1.5])), rot('인사', '목', late(body).map(([s, v]) => [s, out * v * 1.5])), rot('인사', '머리', late(body, lag * 2).map(([s, v]) => [s, out * v * 4])));
+      acts.push(squash('인사', [[0, 1], [.15, .985], [.45, 1.015], [.6, 1], [2.4, 1]]));
+    }
+    if (legs.length) { // 눌렸다가(예비) 늘어나며 뛰고, 꼭대기에서 머물다 떨어져 눌리고, 되튀며 정착한다. 발목 IK 목표도 같이 올려야 발이 땅에서 떨어진다
+      const h = .7 * u, t = [0, .3, .42, .56, .7, .84, .94, 1.04, 1.18, 1.35], lift = [0, 0, .45 * h, .93 * h, h, .93 * h, .45 * h, 0, 0, 0]; // 정면 그림은 골반을 내리면 무릎이 옆으로 꺾여 다리가 꼬이므로 웅크림은 몸통 눌림으로만 한다
+      acts.push(key('점프', '골반', 'translate', t.map((s, i) => [s, ...move('골반', 0, lift[i])])));
+      for (const [, shin] of legs) acts.push(key('점프', `${shin}-target`, 'translate', t.map((s, i) => [s, ...move(`${shin}-target`, 0, lift[i])])));
+      acts.push(squash('점프', t.map((s, i) => [s, [1, .9, 1.07, 1.03, 1, 1.03, 1.06, .9, 1.03, 1][i]])));
+      const nod = [0, 4, -3, -1, 0, -2, -3, 5, -1.5, 0]; // 머리는 몸보다 늦게: 뜰 때 뒤로 남고 착지하면 숙여진다
+      acts.push(rot('점프', '목', late(t.map((s, i) => [s, nod[i] * .4]))), rot('점프', '머리', late(t.map((s, i) => [s, nod[i]]), lag * 2)));
+      for (const [a, b] of arms) { // 팔: 웅크릴 때 모으고, 올라갈 때 끌려 처졌다가 꼭대기에서 벌어지고, 착지 뒤에 한 번 더 흔들린다
+        const out = Math.cos(angle[a]) >= 0 ? 1 : -1, sw = [0, -10, 4, 22, 32, 30, 20, -8, 5, 0];
+        acts.push(rot('점프', a, late(t.map((s, i) => [s, out * sw[i]]))), rot('점프', b, late(t.map((s, i) => [s, out * sw[i] * .5]), lag * 2)));
+      }
+    }
+    { // 갸웃: 반대로 살짝 갔다가 기울이고(지나쳤다 정착), 목이 먼저 머리가 나중. 돌아올 때도 살짝 지나친다
+      const t = [0, .14, .42, .58, 1.55, 1.82, 2.0], tilt = [0, -2, 13, 11, 11, -1.2, 0], list = t.map((s, i) => [s, tilt[i]]);
+      acts.push(rot('갸웃', '몸통', list.map(([s, v]) => [s, -v * .15])), rot('갸웃', '목', late(list).map(([s, v]) => [s, v * .3])), rot('갸웃', '머리', late(list, lag * 2)));
+      acts.push(squash('갸웃', [[0, 1], [.14, .99], [.42, 1.01], [.58, 1], [2, 1]]));
+      tails.forEach(([a, b]) => acts.push(rot('갸웃', a, wave(2, 9, 0, 8)), rot('갸웃', b, wave(2, 15, .15, 8))));
+    }
+    p.edit(acts);
   }
   notes.push(`본 ${p.doc.bones.length}개, 애니메이션: ${Object.keys(p.doc.anims).join(', ')}`);
   if (!T) notes.push('상의 레이어가 없어서 숨쉬기 변형은 넣지 않았습니다');

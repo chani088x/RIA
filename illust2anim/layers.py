@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 # 영어 태그 → 레이어 이름. 왼쪽·오른쪽은 캐릭터 기준이다
-NAMES = {'back hair': '뒷머리', 'front hair': '앞머리', 'headwear': '머리장식', 'face': '얼굴', 'irides': '눈동자', 'eyebrow': '눈썹', 'eyewhite': '흰자', 'eyelash': '속눈썹',
+NAMES = {'back hair': '뒷머리', 'front hair': '앞머리', 'headwear': '머리장식', 'face': '얼굴', 'irides': '눈동자', 'eyebrow': '눈썹', 'eyewhite': '흰자', 'eyelash': '속눈썹', 'lower lash': '아래속눈썹',
          'eyewear': '안경', 'ears': '귀', 'earwear': '귀걸이', 'nose': '코', 'mouth': '입', 'neck': '목', 'neckwear': '목장식', 'topwear': '상의', 'handwear': '팔',
          'bottomwear': '하의', 'legwear': '다리', 'footwear': '신발', 'tail': '꼬리', 'wings': '날개', 'objects': '소품'}
 HOME = os.path.join(os.path.expanduser('~'), '.illust2anim')
@@ -37,7 +37,7 @@ def halve(img):
 
 
 # 앞뒤 순서를 모를 때 쓰는 기본 순서(뒤 → 앞)
-ORDER = ['뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '옆머리', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '눈테두리', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
+ORDER = ['뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '옆머리', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '눈테두리', '아래속눈썹', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
 
 
 def key_out(im, model):
@@ -52,6 +52,13 @@ def key_out(im, model):
         with np.errstate(divide='ignore', invalid='ignore'):
             a = np.nan_to_num(np.where(c < bg, 1 - c / bg, (c - bg) / (255 - bg)), nan=0, posinf=0).max(-1)
         a = np.where(inner, 1, np.where(d > 20, np.clip(a, 0, 1), 0))
+        hi = bg > 128; key = bg[hi].min() - bg[~hi].max() if hi.any() and not hi.all() else 0
+        if key > 80:
+            # 초록·자홍 같은 원색 배경: 큰 그림은 가장자리가 열 픽셀 넘게 배경색과 섞여 나온다.
+            # 배경 가까운 띠에서는 배경색이 섞인 만큼만 투명하게 한다 (회색·검정 선은 그대로 불투명)
+            spill = np.clip((c[..., hi].min(-1) - c[..., ~hi].max(-1)) / key, 0, 1)
+            near = cv2.distanceTransform((d > 20).astype(np.uint8), cv2.DIST_L2, 3) <= max(4, min(h, w) // 50)
+            a = np.where(d > 20, np.where(near, 1 - spill, 1), 0); inner = a >= 1
         edge = (a > 0) & ~inner; c[edge] = np.clip((c[edge] - bg * (1 - a[edge, None])) / a[edge, None], 0, 255)
         # Gemini는 오른쪽 아래 구석에 작은 ✦ 표시를 찍는다. 그 구석에만 있는 작은 덩어리는 부위가 아니다
         n, lab, stat, _ = cv2.connectedComponentsWithStats((a > .1).astype(np.uint8))
