@@ -3,10 +3,10 @@
   if (typeof module === 'object') module.exports = make(require('./runtime.js'), require('./geom.js')); else root.Core = make(root.Bone2D, root.Geom);
 })(this, function (Bone2D, Geom) {
 'use strict';
-const { IDENT, RAD, frame, mat, mul, inv, det, apply, wrap, clamp, parts, split, samplePose, solve, setupWorld, attachment, bindVerts, worldVerts, sizeOf, drawOrder, CHANNELS } = Bone2D;
+const { IDENT, RAD, frame, mat, mul, inv, det, apply, wrap, clamp, parts, split, samplePose, solve, setupWorld, attachment, bindVerts, worldVerts, sizeOf, drawOrder, tracks, duration, sample, gridMat, gridRest, bend, CHANNELS } = Bone2D;
 const FPS = 30;
-const CONS = Object.keys(CHANNELS); // 제약 종류: ik, transform(본 따라가기), path(경로), physics(흔들림)
-const blank = () => ({ version: 2, bones: [], slots: [], ik: [], transform: [], path: [], physics: [], skins: { default: {} }, anims: {}, images: {} });
+const CONS = Object.keys(CHANNELS).filter(g => !['params', 'lattices'].includes(g)); // 제약 종류: ik, transform(본 따라가기), path(경로), physics(흔들림)
+const blank = () => ({ version: 3, bones: [], slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], skins: { default: {} }, anims: {}, images: {} });
 const round5 = (k, v) => typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v;
 const CURVES = { 선형: null, 계단: 'step', 부드럽게: [.42, 0, .58, 1], 가속: [.42, 0, 1, 1], 감속: [0, 0, .58, 1], 튕김: [.34, 1.56, .64, 1] };
 function uniq(base, taken) {
@@ -80,7 +80,7 @@ function edit(D) {
   const anims = () => Object.values(D().anims);
   const namesOf = type => type === 'anim' ? Object.keys(D().anims) : type === 'skin' ? Object.keys(D().skins)
     : type === 'event' ? [...new Set(anims().flatMap(a => Object.keys(a.events || {})))]
-    : D()[{ bone: 'bones', slot: 'slots' }[type] || type].map(o => o.name);
+    : D()[{ bone: 'bones', slot: 'slots', param: 'params', lattice: 'lattices' }[type] || type].map(o => o.name);
   function* eachAtt() { for (const sk of Object.values(D().skins)) for (const sl of Object.values(sk)) yield* Object.values(sl); }
 
   // ── 본 ──
@@ -106,6 +106,7 @@ function edit(D) {
     if (type === 'bone') {
       const gone = descendants(name);
       for (const s of d.slots.filter(s => gone.has(s.bone))) remove('slot', s.name);
+      for (const l of d.lattices.filter(l => gone.has(l.bone))) remove('lattice', l.name);
       d.bones = d.bones.filter(b => !gone.has(b.name));
       pruneCons();
       for (const n of gone) { for (const a of eachAtt()) unbind(a, n); for (const a of anims()) delete a.bones?.[n]; }
@@ -116,12 +117,22 @@ function edit(D) {
         // 여기까지 자르던 클리핑은 바로 뒤 슬롯까지로 줄인다. 끝을 비우면 앞에 있는 그림이 전부 잘린다. 자기 자신이 끝이면 아무것도 자르지 않는다.
         for (const s in sk) for (const a of Object.values(sk[s])) if (a.end === name) a.end = d.slots[Math.max(i - 1, d.slots.findIndex(o => o.name === s))].name;
       }
+      for (const l of d.lattices.filter(l => l.slots.includes(name))) { l.slots = l.slots.filter(n => n !== name); if (!l.slots.length) remove('lattice', l.name); } // 목록이 비면 본에 달린 그림을 모두 휘게 된다
       d.slots.splice(i, 1);
       for (const a of anims()) { delete a.slots?.[name]; delete a.deform?.[name]; for (const k of orderKeys(a)) k.v = k.v.filter(n => n !== name); }
       pruneCons();
     } else if (type === 'event') { for (const a of anims()) delete a.events?.[name]; }
-    else if (type === 'anim') delete d.anims[name];
-    else if (type === 'skin') { if (name === 'default') fail('기본 스킨은 지울 수 없습니다'); delete d.skins[name]; }
+    else if (type === 'anim') {
+      const p = d.params.find(p => p.anim === name);
+      if (p) fail(`'${name}'은(는) 파라미터 '${p.name}'의 모양이라 지울 수 없습니다. 파라미터를 먼저 지워 주세요`);
+      d.corners = d.corners.filter(c => c.anim !== name);
+      delete d.anims[name];
+    } else if (type === 'param') {
+      for (const c of d.corners.filter(c => name in c.at)) remove('anim', c.anim); // 보정은 혼자서는 쓸모가 없다. 모양 애니메이션은 남긴다
+      d.params = d.params.filter(p => p.name !== name);
+      for (const a of anims()) delete a.params?.[name];
+    } else if (type === 'skin') { if (name === 'default') fail('기본 스킨은 지울 수 없습니다'); delete d.skins[name]; }
+    else if (type === 'lattice') { d.lattices = d.lattices.filter(l => l.name !== name); for (const a of anims()) delete a.lattices?.[name]; }
     else {
       d[type] = d[type].filter(k => k.name !== name);
       for (const a of anims()) delete a[type]?.[name];
@@ -145,6 +156,7 @@ function edit(D) {
       for (const b of d.bones) { b.name = swap(b.name); b.parent = swap(b.parent); }
       for (const s of d.slots) s.bone = swap(s.bone);
       for (const g of CONS) for (const k of d[g]) { k.bones = k.bones.map(swap); if (k.target) k.target = swap(k.target); }
+      for (const l of d.lattices) l.bone = swap(l.bone);
       for (const a of eachAtt()) rekey(a.weights, old, name);
       for (const a of anims()) rekey(a.bones, old, name);
     } else if (type === 'slot') {
@@ -152,12 +164,19 @@ function edit(D) {
       for (const sk of Object.values(d.skins)) rekey(sk, old, name);
       for (const a of anims()) { rekey(a.slots, old, name); rekey(a.deform, old, name); for (const k of orderKeys(a)) k.v = k.v.map(swap); }
       for (const k of d.path) k.slot = swap(k.slot);
+      for (const l of d.lattices) l.slots = l.slots.map(swap);
       for (const a of eachAtt()) if (a.end) a.end = swap(a.end);
     } else if (CONS.includes(type)) {
       con(type, old).name = name;
       for (const a of anims()) rekey(a[type], old, name);
     } else if (type === 'event') { for (const a of anims()) rekey(a.events, old, name); }
-    else if (type === 'anim') rekey(d.anims, old, name);
+    else if (type === 'anim') { rekey(d.anims, old, name); for (const o of [...d.params, ...d.corners]) o.anim = swap(o.anim); }
+    else if (type === 'param') {
+      con('params', old).name = name;
+      for (const a of anims()) rekey(a.params, old, name);
+      for (const c of d.corners) rekey(c.at, old, name);
+    }
+    else if (type === 'lattice') { con('lattices', old).name = name; for (const a of anims()) rekey(a.lattices, old, name); }
     else if (type === 'skin') { if (old === 'default') fail('기본 스킨의 이름은 바꿀 수 없습니다'); rekey(d.skins, old, name); }
     return name;
   }
@@ -197,6 +216,11 @@ function edit(D) {
     const is = setupWorld(D())[name];
     for (const k of D().bones) if (k.parent === name) settle(k, split(is, was[k.name], k));
     for (const s of D().slots) if (s.bone === name) carry(s.name, mul(inv(is), was[name]));
+    for (const l of D().lattices) if (l.bone === name) {
+      const p = parts(mul(mul(inv(is), was[name]), gridMat(l))), k = [p.sx, Math.abs(p.sy)];
+      Object.assign(l, { x: p.x, y: p.y, rot: p.rot, w: l.w * k[0], h: l.h * k[1] });
+      for (const key of latticeKeys(l.name)) key.v = key.v.map((v, i) => v * k[i % 2]);
+    }
   }
   // 본의 시작과 끝을 월드 좌표로 정한다
   function aim(b, from, to) {
@@ -515,6 +539,7 @@ function edit(D) {
     d.images[im.name] = { w: im.w, h: im.h, at: im.at, from: list.flatMap(s => partsOf(s, w)) };
     const s = placeImage(im.name, { bone: top.bone, at: im.at, before: d.slots[d.slots.indexOf(top) + 1]?.name });
     for (const a of eachAtt()) if (names.includes(a.end)) a.end = s.name;
+    for (const l of d.lattices) if (l.slots.some(n => names.includes(n))) l.slots.push(s.name);
     for (const n of names) remove('slot', n);
     const keep = want && !namesOf('slot').includes(want) ? rename('slot', s.name, want) : s.name;
     return { slot: slot(keep), notes, unused: [...was].filter(n => n && ![...eachAtt()].some(a => a.image === n)) };
@@ -523,6 +548,7 @@ function edit(D) {
   function gather(names, want) {
     const [first, ...rest] = names, w = setupWorld(D());
     if (!rest.length) fail('슬롯을 둘 이상 골라 주세요');
+    for (const l of D().lattices) if (!l.slots.includes(first) && l.slots.some(n => rest.includes(n))) l.slots.push(first);
     for (const n of rest) {
       if (anims().some(a => Object.keys(a.slots?.[n] || {}).length)) fail(`'${n}'에 키가 있어서 모을 수 없습니다`);
       carry(n, mul(inv(w[slot(first).bone]), w[slot(n).bone]));
@@ -588,19 +614,92 @@ function edit(D) {
     retriangulate(g);
   }
   // 본들에 자동으로 연결한다. 매끄럽게 휘도록 관절 주변에 더 넣은 정점 수를 돌려준다.
-  function autoWeight(c, names) {
+  function autoWeight(c, names, cap) {
     const w = setupWorld(D()), to = inv(w[c.slot.bone]), at = (n, x) => apply(to, ...apply(w[n], x, 0));
     const n = c.geo.uvs.length, m = mat(c.geo), keys = [...deformKeys(c.slot.name, c.name)].map(k => k.v).filter(v => v.length === n);
-    Geom.bind(c.geo, sizeOf(D(), c.geo), (x, y) => apply(m, x, y), names.map(n => ({ name: n, a: at(n, 0), b: at(n, bone(n).len) })), keys);
+    Geom.bind(c.geo, sizeOf(D(), c.geo), (x, y) => apply(m, x, y), names.map(n => ({ name: n, a: at(n, 0), b: at(n, bone(n).len) })), keys, cap);
     return (c.geo.uvs.length - n) / 2;
   }
   // names를 안 주면 슬롯의 본과 그 아래에서 길이가 있는 본들을 쓴다
-  function bind(c, names) {
+  function bind(c, names, cap) {
     if (!c.att.uvs) fail(`'${c.slot.name}'은(는) 메시가 아닙니다. 메시로 먼저 바꿔 주세요`);
     if (!names?.length) { names = [...descendants(c.slot.bone)].filter(n => bone(n).len > 0); if (!names.length) names = [c.slot.bone]; }
-    const more = autoWeight(c, names);
+    const more = autoWeight(c, names, cap);
     for (const n of names) if (c.geo.weights[n]?.every(v => !v)) delete c.geo.weights[n]; // 이 그림에 닿지 않는 본은 뺀다
     return more;
+  }
+
+  // ── 격자 ──
+  const gridSize = (...n) => { if (!n.every(k => Number.isInteger(k) && k >= 2 && k <= 20)) fail('격자의 점은 가로와 세로 모두 2개부터 20개까지입니다'); };
+  const latticeKeys = name => anims().flatMap(a => a.lattices?.[name]?.points || []);
+  // 본에 격자를 단다. slots를 주면 그 그림만, 안 주면 그 본과 아래 본을 따라가는 그림을 모두 휜다. 네모는 box(월드의 [왼쪽, 아래, 오른쪽, 위])를 그 가운데에서 rot도 돌린 것이고, box를 안 주면 그 그림들을 조금 넉넉하게 감싼다
+  function createLattice(bone, { name = `${bone} 격자`, slots = [], cols = 5, rows = 5, rot = 0, box } = {}) {
+    gridSize(cols, rows);
+    const d = D(), w = setupWorld(d), below = descendants(bone), turn = mat({ x: 0, y: 0, rot, sx: 1, sy: 1 }), back = inv(turn), middle = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    let at = box && middle(box);
+    if (!box) {
+      const X = [], Y = [];
+      for (const s of d.slots) if (!slots.length || slots.includes(s.name)) for (const n of attNames(s.name, 'default')) {
+        const att = attachment(d, 'default', s.name, n), v = worldVerts(d, w, w, s, att), on = att.weights && Object.keys(att.weights).filter(b => below.has(b));
+        for (let i = 0; i < v.length; i += 2) if (on ? on.reduce((k, b) => k + att.weights[b][i / 2], 0) > .1 : below.has(s.bone)) { const [x, y] = apply(back, v[i], v[i + 1]); X.push(x); Y.push(y); }
+      }
+      if (!X.length) fail(slots.length ? `고른 그림이 본 '${bone}'이나 그 아래 본에 달려 있지 않습니다` : `본 '${bone}'과(와) 그 아래에 그림이 없습니다`);
+      const lo = a => a.reduce((m, v) => Math.min(m, v)), hi = a => a.reduce((m, v) => Math.max(m, v)), [l, b, r, t] = [lo(X), lo(Y), hi(X), hi(Y)], px = (r - l) * .03 + 1, py = (t - b) * .03 + 1;
+      box = [l - px, b - py, r + px, t + py]; at = apply(turn, ...middle(box));
+    }
+    const p = parts(mul(inv(w[bone]), [turn[0], turn[1], turn[2], turn[3], at[0], at[1]]));
+    const l = { name: uniq(name, namesOf('lattice')), bone, slots: [...slots], x: p.x, y: p.y, rot: p.rot, w: (box[2] - box[0]) * p.sx, h: (box[3] - box[1]) * Math.abs(p.sy), cols, rows, points: Array(cols * rows * 2).fill(0) };
+    d.lattices.push(l);
+    return l;
+  }
+  // 격자가 휘는 그림 중에 메시가 아닌 것들. 네 귀퉁이만 움직여서 휘지 않으므로 메시로 바꿔야 한다
+  function flatIn(l) {
+    const below = descendants(l.bone);
+    return D().slots.filter(s => below.has(s.bone) && (!l.slots.length || l.slots.includes(s.name))).flatMap(s => attNames(s.name, 'default').map(n => attOf(s.name, 'default', n))).filter(c => c.att.image && !c.att.uvs);
+  }
+  // 격자의 값을 바꾼다. 점의 수가 바뀌면 키를 새 점의 자리에서 다시 읽어서 휜 모양이 그대로 남는다
+  function setLattice(name, v) {
+    const l = con('lattices', name), n = { ...l, ...v };
+    gridSize(n.cols, n.rows);
+    if (!(n.w > 0 && n.h > 0 && [n.x, n.y, n.rot].every(Number.isFinite))) fail('격자의 너비와 높이는 0보다 커야 합니다');
+    if (n.cols !== l.cols || n.rows !== l.rows) {
+      const spots = gridRest({ ...l, cols: n.cols, rows: n.rows });
+      for (const k of latticeKeys(name)) { const old = k.v; k.v = spots.flatMap((x, i) => i % 2 ? [] : bend(l, old, x, spots[i + 1])); }
+      n.points = Array(n.cols * n.rows * 2).fill(0);
+    }
+    Object.assign(l, n);
+  }
+
+  // ── 파라미터 ──
+  // 모양 애니메이션에서 원래 그림과 가장 가까운 때. 안 보이는 그림의 변형은 치지 않는다
+  function restTime(a) {
+    const list = [...tracks(a)].filter(t => t.keys.length && ['bones', 'slots', 'deform', 'lattices'].includes(t.group)), far = (v, rest) => v.reduce((n, x, i) => n + Math.abs(x - (rest?.[i] ?? 0)), 0);
+    const att = (n, t) => { const keys = a.slots?.[n]?.att; return keys?.length ? sample(keys, t) : slot(n).att; };
+    const off = t => list.reduce((n, { group, name, prop, keys }) => n + (prop === 'att' ? (att(name, t) === slot(name).att ? 0 : 1e9) : group === 'deform' && att(name, t) !== prop ? 0 : far(sample(keys, t), group === 'slots' ? slot(name).color : BONE_KEYS[prop]?.rest)), 0);
+    return [...new Set(list.flatMap(t => t.keys.map(k => k.t)))].sort((x, y) => x - y).reduce((best, t) => off(t) < best[0] - 1e-6 ? [off(t), t] : best, [Infinity, 0])[1];
+  }
+  // 애니메이션 하나를 값으로 고르는 모양으로 쓴다. 원래 그림과 가장 가까운 때가 0이고, 더 먼 끝이 1(왼쪽이 더 멀면 -1)이다
+  function createParam(anim, name = anim) {
+    const a = D().anims[anim] || fail(`애니메이션 '${anim}'이(가) 없습니다`), dur = duration(a);
+    if (!dur) fail(`'${anim}'에는 시간이 다른 키가 두 개 이상 있어야 합니다. 0초에 한쪽 끝, 마지막에 다른 쪽 끝의 모습을 만드세요`);
+    if (Object.keys(a.params || {}).length) fail(`'${anim}'은(는) 다른 파라미터를 움직이고 있어서 모양으로 쓸 수 없습니다`);
+    const rest = restTime(a), long = Math.max(rest, dur - rest), p = { name: uniq(name, namesOf('param')), anim, min: -rest / long || 0, max: (dur - rest) / long, value: [0] };
+    D().params.push(p);
+    return p;
+  }
+  function setRange(name, v) {
+    const p = con('params', name), n = { ...p, ...v };
+    if (!(n.min < n.max && n.min <= n.value[0] && n.value[0] <= n.max)) fail(`파라미터 '${name}'의 범위가 잘못됐습니다. 최소 ≤ 원래 값 ≤ 최대여야 합니다`);
+    if (D().corners.some(({ at }) => name in at && !(at[name] >= n.min && at[name] <= n.max && at[name] !== n.value[0]))) fail(`대각선 보정이 '${name}'의 다른 범위를 쓰고 있습니다. 보정을 먼저 지워 주세요`);
+    Object.assign(p, v);
+  }
+  const isShape = anim => [...D().params, ...D().corners].some(o => o.anim === anim);
+  // 여러 파라미터가 함께 at {이름: 값}에 닿았을 때만 더하는 모양. 돌려준 이름의 애니메이션 0초에 키를 넣어 다듬는다
+  function createCorner(at, name = `${Object.keys(at).join('+')} 보정`) {
+    const anim = uniq(name, namesOf('anim'));
+    D().anims[anim] = {};
+    D().corners.push({ anim, at });
+    return anim;
   }
 
   // ── 키 ──
@@ -615,7 +714,7 @@ function edit(D) {
   }
 
   return { bone, slot, con, namesOf, eachAtt, addBone, descendants, unbind, remove, rename, conOk, reparent, carry, place, alone, aim, duplicateMirror, mirrorPose, createIk, addCon, createFollow, createPhysics, createPath,
-    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, putKey };
+    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, createParam, setRange, isShape, createCorner, createLattice, flatIn, setLattice, putKey };
 }
 // 본 값 → 키 값
 const BONE_KEYS = {
@@ -687,7 +786,7 @@ function bounds(p, into = [Infinity, Infinity, -Infinity, -Infinity]) {
   for (const s of p.data.slots) {
     const { att: name, color } = p.pose.slots[s.name], att = attachment(p.data, p.skin, s.name, name);
     if (!att?.image || color[3] <= 0) continue;
-    const v = worldVerts(p.data, p.setup, p.world, s, att, p.pose.deform[s.name]);
+    const v = worldVerts(p.data, p.setup, p.world, s, att, p.pose);
     for (let i = 0; i < v.length; i += 2) { into[0] = Math.min(into[0], v[i]); into[2] = Math.max(into[2], v[i]); into[1] = Math.min(into[1], v[i + 1]); into[3] = Math.max(into[3], v[i + 1]); }
   }
   return into;
@@ -698,7 +797,7 @@ function frameBox(doc, opt = {}) {
   const still = new Bone2D.Player(doc);
   still.skin = opt.skin || 'default'; still.update(0);
   const set = bounds(still), all = [...set], back = [];
-  for (const s of doc.slots) { const b = bounds(only(still, s)); if (area(b) > area(set) * .95) back.push({ s, size: area(b), b }); }
+  for (const s of doc.slots) { const b = bounds(only(still, s)); if (Number.isFinite(b[0]) && area(b) > area(set) * .95) back.push({ s, size: area(b), b }); }
   for (const p of film(doc, opt).frames()) { bounds(p, all); for (const k of back) bounds(only(p, k.s), k.b); }
   if (!Number.isFinite(all[0])) fail('화면에 보이는 그림이 없습니다');
   return back.some(k => area(k.b) < k.size * 1.01) ? set : all;

@@ -3,11 +3,11 @@
 const tl = $('#tl'), tx = tl.getContext('2d');
 const LABEL = 200, RULER = 24, ROW = 22;
 const TL = { x: -.1, z: 260, y: 0, graph: false, only: false, range: null };
-const PROPS = { translate: ['이동', '#7db4ff'], rotate: ['회전', '#7ddc9a'], scale: ['크기', '#ff9c8f'], shear: ['기울기', '#f7b267'], att: ['이미지', '#e9c46a'], color: ['색', '#d7a6ff'], deform: ['변형', '#8fe0e0'],
+const PROPS = { translate: ['이동', '#7db4ff'], rotate: ['회전', '#7ddc9a'], scale: ['크기', '#ff9c8f'], shear: ['기울기', '#f7b267'], att: ['이미지', '#e9c46a'], color: ['색', '#d7a6ff'], deform: ['변형', '#8fe0e0'], points: ['격자', '#8fe0e0'],
   ik: ['IK 세기', '#f4a6d0'], transform: ['따라가기', '#f4a6d0'], position: ['경로 위치', '#f4a6d0'], spacing: ['경로 간격', '#f4a6d0'], path: ['경로 세기', '#f4a6d0'], physics: ['흔들림', '#f4a6d0'],
-  draw: ['순서', '#e9c46a'], events: ['이벤트', '#ffd166'] };
+  value: ['값', '#b7e36b'], draw: ['순서', '#e9c46a'], events: ['이벤트', '#ffd166'] };
 // 트랙 종류 → 선택 종류. draw는 슬롯 전체의 순서라서 고를 대상이 없다.
-const SEL_OF = { bones: 'bone', slots: 'slot', deform: 'slot', events: 'event', ...Object.fromEntries(CONS.map(c => [c, c])) };
+const SEL_OF = { bones: 'bone', slots: 'slot', deform: 'slot', events: 'event', params: 'param', lattices: 'lattice', ...Object.fromEntries(CONS.map(c => [c, c])) };
 const isMine = tr => S.sel && SEL_OF[tr.group] === S.sel.type && tr.name === S.sel.name;
 const COMP = ['#ff8f86', '#86c8ff', '#9be08a', '#d9dde2'];
 new ResizeObserver(() => { resizeCanvas(tl); redraw(); }).observe($('#tlbox'));
@@ -23,8 +23,8 @@ function rows() {
   return TL.only && S.sel ? all.filter(isMine) : all;
 }
 const activeRow = () => { const r = rows(); return r.find(tr => idOf(tr) === S.row) || r.find(isMine) || null; };
-// 커브에 그릴 숫자. 변형은 정점이 많아서 키 순서(0, 1, 2…)로 진행 정도만 보여 준다.
-const graphValue = (tr, i) => tr.group === 'deform' ? [i] : tr.keys[i].v;
+// 커브에 그릴 숫자. 변형과 격자는 점이 많아서 키 순서(0, 1, 2…)로 진행 정도만 보여 준다.
+const many = tr => ['deform', 'lattices'].includes(tr.group), graphValue = (tr, i) => many(tr) ? [i] : tr.keys[i].v;
 
 function drawTimeline() {
   const d = devicePixelRatio || 1, W = tl.clientWidth, Hh = tl.clientHeight, list = rows();
@@ -79,7 +79,7 @@ function graphRange(tr) {
   if (TL.range) return TL.range; // 끄는 동안 세로 눈금이 흔들리지 않게 고정한다
   let lo = Infinity, hi = -Infinity;
   tr.keys.forEach((_, i) => { for (const v of graphValue(tr, i)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
-  const pad = Math.max((hi - lo) * .25, ['scale', 'color', 'mix', 'position'].includes(tr.prop) ? .1 : 1);
+  const pad = Math.max((hi - lo) * .25, ['scale', 'color', 'mix', 'position', 'value'].includes(tr.prop) ? .1 : 1);
   return [lo - pad, hi + pad];
 }
 const yMap = tr => { const [lo, hi] = graphRange(tr), h = tl.clientHeight - RULER; return { y: v => RULER + (hi - v) / (hi - lo) * h, v: y => hi - (y - RULER) / h * (hi - lo) }; };
@@ -141,7 +141,7 @@ function seek(t) { stop(); S.t = snapT(t); refresh(); }
 // stretch면 옮기는 대신 첫 키를 고정하고 간격을 늘리거나 줄인다.
 function dragKeys(x0, y0, comp, stretch) {
   const trs = [...tracks(anim())], sel = trs.flatMap(tr => tr.keys.filter(k => S.keys.has(k)).map(k => ({ k, tr, t: k.t, v: k.v })));
-  const min = Math.min(...sel.map(s => s.t)), act = activeRow(), m = comp != null && act.group !== 'deform' ? yMap(act) : null;
+  const min = Math.min(...sel.map(s => s.t)), act = activeRow(), m = comp != null && !many(act) ? yMap(act) : null;
   if (m) TL.range = graphRange(act);
   return {
     move(x, y) {
@@ -270,6 +270,7 @@ function pasteKeys() {
   for (const g of JSON.parse(clip)) {
     if (g.group === 'draw' ? g.v.length !== S.doc.slots.length || !g.v.every(slot) : g.group !== 'events' && !namesOf(SEL_OF[g.group]).includes(g.name)) { skipped++; continue; }
     if (g.group === 'deform' && E.attOf(g.name, S.skin, g.prop)?.att.uvs?.length !== g.v.length) { skipped++; continue; } // 복사한 뒤 메시가 바뀌었다
+    if (g.group === 'lattices' && con('lattices', g.name)?.points.length !== g.v.length) { skipped++; continue; }
     S.t = t0 + g.t;
     const k = putKey(g.group, g.name, g.prop, g.v, g.group === 'events' ? undefined : g.v);
     if (g.c) k.c = g.c; else delete k.c;

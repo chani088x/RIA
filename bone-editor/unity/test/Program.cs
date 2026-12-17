@@ -28,6 +28,7 @@ for (int c = 0; c < cases.Count; c++)
             var e = p.Play((string)play[0], (double)play[1], (bool)play[2], (int)(double)play[3]);
             e.speed = (double)play[4]; e.alpha = (double)play[5]; e.add = (bool)play[6];
         }
+        if (s.TryGetValue("set", out var set)) p.Set((string)L(set)[0], (double?)L(set)[1], (double)L(set)[2]);
         if (s.TryGetValue("move", out var move)) p.Move((double)L(move)[0], (double)L(move)[1]);
         got.Clear();
         p.Update((double)s["dt"]);
@@ -53,7 +54,7 @@ for (int c = 0; c < cases.Count; c++)
         }
     }
 }
-foreach (var bad in new[] { "", "{", "[1,]", "{\"version\":3}", "{\"version\":2}", "{\"a\":\"\\u00\"}" })
+foreach (var bad in new[] { "", "{", "[1,]", "{\"version\":4}", "{\"version\":3}", "{\"a\":\"\\u00\"}" })
 {
     try { new Data(bad); } catch (FormatException) { continue; }
     throw new Exception("깨진 파일을 받아들였다: " + bad);

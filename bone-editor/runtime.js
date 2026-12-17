@@ -9,7 +9,7 @@
    player.play('walk', 0.2);                  // 0.2초 동안 블렌딩하며 전환
    player.play('blink', 0.1, true, 1);        // 1번 트랙: 키가 있는 값만 걷기 위에 겹친다
    player.play(null, 0.2, true, 1);           // 1번 트랙을 0.2초 동안 걷어 낸다
-   const look = player.play('look', 0, false, 2); look.speed = 0; look.t = x * look.dur; // 값으로 움직이는 자세 (고개 돌리기 등)
+   player.set('각도X', x);                    // 파라미터를 직접 정한다(마우스 따라보기, 마이크 입 모양). set('각도X', x, 0.5)는 동작의 값과 반씩, set('각도X', null)은 놓아 준다
    // play가 돌려주는 것: t(초), dur, speed, alpha(0~1 세기), add(true면 덮지 않고 더한다)
    // 매 프레임:
    player.onevent = (name, text) => {};       // 이벤트 키를 지날 때 불린다
@@ -19,6 +19,9 @@
    player.at('손');                           // 본의 {x, y, rot}
    renderer.begin(Bone2D.camera(canvas, x, y, zoom));
    renderer.drawPlayer(player);
+
+   그림이 휘는 순서: 메시의 변형 → 본과 가중치 → 안쪽 본의 격자 → 바깥쪽 본의 격자.
+   격자(lattices)는 본에 달린 네모의 점 cols×rows개다. 점마다 옮긴 거리를 왼쪽 위부터 한 줄씩 적고, 점 사이는 3차 곡면으로 잇는다.
 */
 (function (root, make) {
   if (typeof module === 'object') module.exports = make(); else root.Bone2D = make();
@@ -78,8 +81,8 @@ function sample(keys, t) {
   const k = ease(a.c, (t - a.t) / (b.t - a.t));
   return a.v.map((n, j) => lerp(n, b.v[j], k));
 }
-// 제약마다 키를 넣을 수 있는 값. 문서에도 같은 이름의 배열로 들어 있다.
-const CHANNELS = { ik: ['mix'], transform: ['mix'], path: ['position', 'spacing', 'mix'], physics: ['mix'] };
+// 제약, 파라미터, 격자마다 키를 넣을 수 있는 값. 문서에도 같은 이름의 배열로 들어 있다.
+const CHANNELS = { ik: ['mix'], transform: ['mix'], path: ['position', 'spacing', 'mix'], physics: ['mix'], params: ['value'], lattices: ['points'] };
 // draw는 {all: {order: 키}} 하나뿐이고, events는 {이벤트 이름: {fire: 키}}
 const GROUPS = ['bones', 'slots', 'deform', ...Object.keys(CHANNELS), 'draw', 'events'];
 function* tracks(anim) {
@@ -138,7 +141,7 @@ function mixPose(a, b, k) {
 
 const has = (anim, group, name, prop) => anim[group]?.[name]?.[prop]?.length > 0;
 // 포즈 위에 anim의 키가 있는 값만 덮는다. weight(종류, 이름, 값)은 0~1 세기이고, add면 덮는 대신 셋업에서 달라진 만큼을 더한다.
-// 섞을 수 없는 것(이미지, 그리는 순서)은 세기가 절반이 넘으면 바뀐다.
+// 섞을 수 없는 것(이미지, 그리는 순서)은 세기가 절반이 넘으면 바뀐다. add면 셋업과 같은 것은 달라진 것이 없으므로 그대로 둔다.
 function overlay(data, pose, anim, t, weight, add) {
   const by = list => Object.fromEntries(list.map(o => [o.name, o])), bones = by(data.bones), slots = by(data.slots);
   for (const { group, name, prop, keys } of tracks(anim)) {
@@ -154,14 +157,30 @@ function overlay(data, pose, anim, t, weight, add) {
     } else if (group === 'slots') {
       const s = pose.slots[name];
       if (prop === 'color') s.color = over(s.color, v, slots[name].color);
-      else if (w >= .5 && s.att !== v) { s.att = v; delete pose.deform[name]; }
+      else if (w >= .5 && s.att !== v && !(add && v === slots[name].att)) { s.att = v; delete pose.deform[name]; }
     } else if (group === 'deform') {
       if (pose.slots[name].att !== prop) continue;
       const zero = v.map(() => 0), at = pose.deform[name];
       pose.deform[name] = over(at?.length === v.length ? at : zero, v, zero);
-    } else if (group === 'draw') { if (w >= .5) pose.order = v; }
+    } else if (group === 'draw') { if (w >= .5 && !(add && v.every((n, i) => n === data.slots[i].name))) pose.order = v; }
     else pose[group][name][prop] = over(pose[group][name][prop], v, data[group].find(k => k.name === name)[prop]);
   }
+}
+
+// ── 파라미터 ──
+// 값 하나로 고르는 모양(고개 각도, 눈 감기). 모양은 애니메이션(anim)이고 min이 0초, max가 끝이다. value는 원래 값이며, 그때의 모양은 원래 그림과 같아야 한다.
+// 동작에는 값만 들어 있고 모양은 여기서 더한다: 동작과 트랙을 다 섞은 뒤, 본과 제약을 풀기 전에 부른다.
+// corners는 대각선 보정이다: 여러 값이 함께 at에 닿을수록 anim의 0초 모양을 더한다. 파라미터마다 만든 모양을 더하기만 한 것과 실제로 비스듬히 돌린 모습의 차이를 메운다.
+const shapeTime = (data, p, v) => (clamp(v, p.min, p.max) - p.min) / (p.max - p.min) * duration(data.anims[p.anim]);
+// skip(모양 이름): 그 모양을 애니메이션으로 바로 재생하거나 고치는 중인지. 이미 포즈에 들어 있어서 두 번 더하지 않는다
+function applyParams(data, pose, skip) {
+  for (const p of data.params) if (!skip(p.anim)) overlay(data, pose, data.anims[p.anim], shapeTime(data, p, pose.params[p.name].value[0]), () => 1, true);
+  for (const c of data.corners) {
+    let w = skip(c.anim) ? 0 : 1;
+    for (const p of data.params) if (p.name in c.at) w *= clamp((pose.params[p.name].value[0] - p.value[0]) / (c.at[p.name] - p.value[0]), 0, 1);
+    if (w) overlay(data, pose, data.anims[c.anim], 0, () => w, true);
+  }
+  return pose;
 }
 
 // ── 월드 변환과 제약 ──
@@ -265,7 +284,7 @@ function solve(data, pose, { skin = 'default', phys = null, dt = 0, bare = false
     const { position: [start], spacing: [gap], mix: [mr, mt] } = pose.path[k.name];
     const slot = data.slots.find(s => s.name === k.slot), att = attachment(data, skin, k.slot, pose.slots[k.slot].att);
     if (!att?.path || (!mr && !mt)) continue;
-    const at = along(spline(worldVerts(data, setup(), world, slot, att, pose.deform[k.slot]), att.closed), att.closed);
+    const at = along(spline(worldVerts(data, setup(), world, slot, att, pose), att.closed), att.closed);
     let d = start * at.total;
     for (const n of k.bones) {
       const m = world[n], L = Math.hypot(m[0], m[1]) * by[n].len, a = at(d), r = spun(m, wrap(angle(a, at(d + Math.max(L, 1))) - dirOf(m)) * mr);
@@ -331,13 +350,76 @@ function skinner(setup, world, slot, att) {
     return out;
   };
 }
-function worldVerts(data, setup, world, slot, att, deform) {
-  const v = bindVerts(data, att), at = skinner(setup, world, slot, att);
-  const d = deform && deform.length === v.length ? deform : null;
+// 정점의 월드 위치. 메시의 변형 → 본 → 격자 순서로 옮긴다. pose를 안 주면 변형도 격자도 없는 모습이다
+function worldVerts(data, setup, world, slot, att, pose) {
+  const v = bindVerts(data, att), at = skinner(setup, world, slot, att), own = pose?.deform[slot.name];
+  const d = own && own.length === v.length ? own : null;
   for (let i = 0; i < v.length; i += 2) {
     const p = apply(at(i / 2), v[i] + (d ? d[i] : 0), v[i + 1] + (d ? d[i + 1] : 0));
     v[i] = p[0]; v[i + 1] = p[1];
   }
+  if (pose) for (const c of chain(data, pose)) {
+    if (!c.on || c.l.slots.length && !c.l.slots.includes(slot.name)) continue;
+    const w = att.weights && Object.keys(att.weights).filter(n => c.below.has(n)).map(n => att.weights[n]);
+    if (w ? w.length : c.below.has(slot.bone)) warp(c, world, v, w && (i => w.reduce((n, k) => n + k[i], 0)));
+  }
+  return v;
+}
+
+// ── 격자 ──
+// 본에 달린 네모에 가로 cols개, 세로 rows개의 점을 놓고, 점을 옮기면 그 본과 아래 본을 따라가는 그림이 같이 휜다(Live2D의 워프 디포머). slots가 있으면 그 그림만 휜다.
+// points는 점마다 옮긴 거리 [dx, dy]이고 왼쪽 위 점부터 오른쪽으로 적는다. 점 사이는 이웃한 점들로 손잡이를 정한 3차 베지어 곡면이라서 그림이 점을 정확히 따라온다. 네모 밖은 가장 가까운 가장자리만큼 옮긴다.
+// 안쪽 본의 격자부터 건다. 여러 본에 나눠 묶인 정점은 격자 아래에 있는 본의 가중치만큼만 휜다. 본 자체는 옮기지 않는다.
+const gridMat = l => mat({ x: l.x, y: l.y, rot: l.rot, sx: 1, sy: 1 });
+const chains = new WeakMap(); // 포즈 → 격자들. 그림마다 다시 찾지 않게 둔다
+function chain(data, pose) {
+  let list = chains.get(pose);
+  if (!list) {
+    const at = Object.fromEntries(data.bones.map((b, i) => [b.name, i]));
+    chains.set(pose, list = [...data.lattices].sort((a, b) => at[b.bone] - at[a.bone]).map(l => {
+      const points = pose.lattices[l.name].points, on = points.some(v => v), below = new Set([l.bone]);
+      if (on) for (const b of data.bones) if (below.has(b.parent)) below.add(b.name);
+      return { l, points, on, below };
+    }));
+  }
+  return list;
+}
+// 칸 안의 자리 u(0~1) → 둘레 네 점의 비율. 가장자리 칸의 바깥 점은 안쪽 세 점을 지나는 포물선 위에 있다고 본다(점이 둘뿐이면 직선)
+function cubic(w, u, i, n) {
+  const q = u * u, c = q * u, far = n > 2 ? 3 : 2, more = n > 2 ? 1 : 0;
+  w[0] = (2 * q - u - c) / 2; w[1] = (2 - 5 * q + 3 * c) / 2; w[2] = (u + 4 * q - 3 * c) / 2; w[3] = (c - q) / 2;
+  if (i === 0) { const k = w[0]; w[0] = 0; w[1] += far * k; w[2] -= (far - 1 + more) * k; w[3] += more * k; }
+  if (i === n - 2) { const k = w[3]; w[3] = 0; w[2] += far * k; w[1] -= (far - 1 + more) * k; w[0] += more * k; }
+}
+const WX = new Float64Array(4), WY = new Float64Array(4);
+// 격자 공간의 (x, y)가 옮겨 가는 거리
+function bend({ cols, rows, w, h }, points, x, y) {
+  const u = clamp(x / w + .5, 0, 1) * (cols - 1), v = clamp(.5 - y / h, 0, 1) * (rows - 1), i = Math.min(cols - 2, Math.floor(u)), j = Math.min(rows - 2, Math.floor(v));
+  let dx = 0, dy = 0;
+  cubic(WX, u - i, i, cols); cubic(WY, v - j, j, rows);
+  for (let r = 0; r < 4; r++) if (WY[r]) for (let c = 0; c < 4; c++) if (WX[c]) {
+    const k = ((j + r - 1) * cols + i + c - 1) * 2, s = WX[c] * WY[r];
+    dx += points[k] * s; dy += points[k + 1] * s;
+  }
+  return [dx, dy];
+}
+// 월드의 점들 v를 격자 하나만큼 휜다. share(정점 번호)는 휘는 비율이고, 없으면 모두 1
+function warp({ l, points }, world, v, share) {
+  const m = mul(world[l.bone], gridMat(l)), to = inv(m);
+  for (let i = 0; i < v.length; i += 2) {
+    const k = share ? share(i / 2) : 1;
+    if (!k) continue;
+    const p = apply(to, v[i], v[i + 1]), d = bend(l, points, p[0], p[1]);
+    v[i] += (m[0] * d[0] + m[2] * d[1]) * k; v[i + 1] += (m[1] * d[0] + m[3] * d[1]) * k;
+  }
+}
+// 격자 점들의 원래 자리(격자 공간)
+const gridRest = l => Array.from({ length: l.cols * l.rows }, (_, i) => [(i % l.cols / (l.cols - 1) - .5) * l.w, (.5 - Math.floor(i / l.cols) / (l.rows - 1)) * l.h]).flat();
+// 격자 공간의 자리들(안 주면 격자 점들)이 휜 뒤의 월드 위치. 바깥쪽 격자가 휘는 것까지 들어 있다
+function gridVerts(data, world, l, pose, spots = gridRest(l)) {
+  const list = chain(data, pose), at = list.findIndex(c => c.l === l), m = mul(world[l.bone], gridMat(l)), v = [...spots];
+  for (let i = 0; i < v.length; i += 2) { const d = bend(l, list[at].points, v[i], v[i + 1]); [v[i], v[i + 1]] = apply(m, v[i] + d[0], v[i + 1] + d[1]); }
+  for (const c of list.slice(at + 1)) if (c.on && c.below.has(l.bone) && (!c.l.slots.length || l.slots.some(n => c.l.slots.includes(n)))) warp(c, world, v);
   return v;
 }
 
@@ -358,6 +440,7 @@ class Player {
     this.setup = setupWorld(data);
     this.tracks = [];
     this.phys = {};
+    this.held = {};
     this.onevent = null;
     this.update(0);
   }
@@ -367,6 +450,11 @@ class Player {
     const anim = name == null ? {} : this.data.anims[name];
     if (!anim) throw new Error(`애니메이션 '${name}'이(가) 없습니다`);
     return this.tracks[track] = { anim, loop, t: 0, dur: duration(anim), from: fade > 0 ? this.tracks[track] : null, fade, age: 0, seen: -1, speed: 1, alpha: 1, add: false };
+  }
+  // 파라미터를 코드에서 정한다(마우스 따라보기, 마이크 입 모양). weight는 동작이 정한 값 대신 이 값을 쓰는 비율이고, value가 null이면 놓아 준다
+  set(name, value, weight = 1) {
+    if (!this.data.params.some(p => p.name === name)) throw new Error(`파라미터 '${name}'이(가) 없습니다`);
+    if (value == null) delete this.held[name]; else this.held[name] = [value, weight];
   }
   update(dt) {
     const step = e => {
@@ -387,6 +475,9 @@ class Player {
     for (const e of this.tracks) if (e) step(e);
     this.pose = this.entry ? base(this.entry) : samplePose(this.data, null, 0);
     for (const e of this.tracks.slice(1)) if (e) lay(e, () => 1);
+    for (const n in this.held) { const p = this.pose.params[n], [v, w] = this.held[n]; p.value = [lerp(p.value[0], v, w)]; }
+    const on = new Set(this.tracks.map(e => e?.anim));
+    applyParams(this.data, this.pose, n => on.has(this.data.anims[n]));
     this.world = solve(this.data, this.pose, { skin: this.skin, phys: this.phys, dt }).world;
     for (const e of this.tracks) if (e) this.fire(e);
   }
@@ -422,7 +513,7 @@ class Player {
   boxes() {
     return drawOrder(this.data, this.pose).flatMap(s => {
       const name = this.pose.slots[s.name].att, att = attachment(this.data, this.skin, s.name, name);
-      return att?.box ? [{ slot: s.name, name, xy: worldVerts(this.data, this.setup, this.world, s, att, this.pose.deform[s.name]).slice(0, att.hull * 2) }] : [];
+      return att?.box ? [{ slot: s.name, name, xy: worldVerts(this.data, this.setup, this.world, s, att, this.pose).slice(0, att.hull * 2) }] : [];
     }).reverse();
   }
   hit(x, y) { return this.boxes().filter(b => inside(b.xy, x, y)).map(b => b.slot); }
@@ -540,7 +631,7 @@ class Renderer {
     let until = null; // 클리핑이 끝나는 슬롯
     for (const slot of drawOrder(data, pose)) {
       const s = pose.slots[slot.name], att = attachment(data, skin, slot.name, s.att);
-      if (att?.clip) { this.clip(worldVerts(data, setup, world, slot, att, pose.deform[slot.name]), att); until = att.end; }
+      if (att?.clip) { this.clip(worldVerts(data, setup, world, slot, att, pose), att); until = att.end; }
       else if (att?.image && s.color[3] > 0) this.drawAttachment(data, setup, world, pose, slot, att);
       if (until === slot.name) { this.gl.disable(this.gl.STENCIL_TEST); until = null; }
     }
@@ -558,7 +649,7 @@ class Renderer {
     gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
   }
   drawAttachment(data, setup, world, pose, slot, att) {
-    const s = pose.slots[slot.name], im = data.images[att.image], xy = worldVerts(data, setup, world, slot, att, pose.deform[slot.name]);
+    const s = pose.slots[slot.name], im = data.images[att.image], xy = worldVerts(data, setup, world, slot, att, pose);
     let uv = att.uvs || QUAD.uvs, key = att.image;
     if (im.page != null) {
       const pg = data.pages[im.page];
@@ -573,14 +664,18 @@ class Renderer {
 // ── 파일 ──
 // 예전 버전 파일을 지금 구조로 맞춘다
 function upgrade(d) {
-  if (d?.version !== 1) return d;
-  for (const k of d.ik || []) if (!Array.isArray(k.mix)) k.mix = [k.mix];
-  return Object.assign(d, { version: 2, transform: [], path: [], physics: [] });
+  if (d?.version === 1) {
+    for (const k of d.ik || []) if (!Array.isArray(k.mix)) k.mix = [k.mix];
+    Object.assign(d, { version: 2, transform: [], path: [], physics: [] });
+  }
+  if (d?.version === 2) Object.assign(d, { version: 3, params: [], corners: [] });
+  if (d?.version === 3) d.lattices ||= [];
+  return d;
 }
 // 깨진 파일을 열어서 작업 중인 내용을 망치지 않도록 먼저 확인한다
 function validate(d) {
   const need = (ok, msg) => { if (!ok) throw new Error(msg); };
-  need(d && (d.version === 1 || d.version === 2), '이 에디터의 파일이 아니거나 버전이 다릅니다');
+  need(d && [1, 2, 3].includes(d.version), '이 에디터의 파일이 아니거나 버전이 다릅니다');
   need([d.bones, d.slots, d.ik].every(Array.isArray) && d.skins?.default && d.anims && d.images, '필수 항목이 빠져 있습니다');
   upgrade(d);
   const names = { bones: new Set(), slots: new Set(), draw: new Set(['all']) };
@@ -595,18 +690,28 @@ function validate(d) {
     need(Array.isArray(s.color) && s.color.length === 4, `슬롯 '${s.name}'의 색이 잘못됐습니다`);
     names.slots.add(s.name);
   }
-  const size = { ik: { mix: 1 }, transform: { mix: 3 }, path: { position: 1, spacing: 1, mix: 2 }, physics: { mix: 1 } };
-  for (const g in CHANNELS) {
+  const size = { ik: { mix: 1 }, transform: { mix: 3 }, path: { position: 1, spacing: 1, mix: 2 }, physics: { mix: 1 }, params: { value: 1 } };
+  for (const g in size) {
     need(Array.isArray(d[g]), '필수 항목이 빠져 있습니다');
     names[g] = new Set();
     for (const k of d[g]) {
-      need(k.bones?.length && k.bones.every(b => names.bones.has(b)), `제약 '${k.name}'의 본이 없습니다`);
-      need(g === 'path' ? names.slots.has(k.slot) : g === 'physics' || names.bones.has(k.target), `제약 '${k.name}'의 대상이 없습니다`);
-      need(CHANNELS[g].every(p => k[p]?.length === size[g][p] && k[p].every(Number.isFinite)), `제약 '${k.name}'의 값이 잘못됐습니다`);
+      if (g !== 'params') need(k.bones?.length && k.bones.every(b => names.bones.has(b)), `제약 '${k.name}'의 본이 없습니다`);
+      need(g === 'path' ? names.slots.has(k.slot) : g === 'physics' || g === 'params' || names.bones.has(k.target), `제약 '${k.name}'의 대상이 없습니다`);
+      need(CHANNELS[g].every(p => k[p]?.length === size[g][p] && k[p].every(Number.isFinite)), `${g === 'params' ? '파라미터' : '제약'} '${k.name}'의 값이 잘못됐습니다`);
       need(g !== 'physics' || [k.inertia, k.strength, k.damping, k.gravity, k.wind].every(Number.isFinite), `제약 '${k.name}'의 값이 잘못됐습니다`);
       names[g].add(k.name);
     }
   }
+  need([d.corners, d.lattices].every(Array.isArray), '필수 항목이 빠져 있습니다');
+  names.lattices = new Set();
+  for (const l of d.lattices) {
+    need(typeof l.name === 'string' && !names.lattices.has(l.name) && names.bones.has(l.bone) && Array.isArray(l.slots) && l.slots.every(n => names.slots.has(n)), `격자 '${l.name}'의 본이나 슬롯이 없습니다`);
+    need([l.x, l.y, l.rot, l.w, l.h].every(Number.isFinite) && l.w > 0 && l.h > 0 && [l.cols, l.rows].every(n => Number.isInteger(n) && n > 1) && l.points?.length === l.cols * l.rows * 2 && l.points.every(Number.isFinite), `격자 '${l.name}'의 값이 잘못됐습니다`);
+    names.lattices.add(l.name);
+  }
+  for (const p of d.params) need(p.min <= p.value[0] && p.value[0] <= p.max && p.min < p.max, `파라미터 '${p.name}'의 범위가 잘못됐습니다`);
+  for (const c of d.corners) need(Object.keys(c.at || {}).length > 1 && Object.entries(c.at).every(([n, v]) => d.params.some(p => p.name === n && p.min <= v && v <= p.max && v !== p.value[0])), `대각선 보정 '${c.anim}'의 값이 잘못됐습니다`);
+  for (const { anim } of [...d.params, ...d.corners]) need(d.anims[anim] && !Object.keys(d.anims[anim].params || {}).length, `파라미터의 모양 '${anim}'이(가) 없거나, 다른 파라미터를 움직입니다`);
   for (const sk in d.skins) for (const s in d.skins[sk]) for (const a in d.skins[sk][s]) {
     const at = attachment(d, sk, s, a), n = at.uvs ? at.uvs.length / 2 : 4;
     if (at.clip || at.path || at.box) need(n >= (at.path ? 2 : 3) && at.w > 0 && at.h > 0 && (!at.end || names.slots.has(at.end)), `'${a}'의 모양이 잘못됐습니다`);
@@ -620,12 +725,13 @@ function validate(d) {
     need(tr.group === 'events' || names[tr.group].has(tr.name), `애니메이션 '${a}'이(가) 없는 대상 '${tr.name}'을(를) 움직입니다`);
     need(Array.isArray(tr.keys) && tr.keys.every((k, i) => Number.isFinite(k.t) && (!i || k.t > tr.keys[i - 1].t)),
       `애니메이션 '${a}'의 키 순서가 잘못됐습니다`);
+    if (tr.group === 'lattices') need(tr.keys.every(k => k.v.length === d.lattices.find(l => l.name === tr.name).points.length), `애니메이션 '${a}'의 격자 '${tr.name}' 키가 점의 수와 맞지 않습니다`);
     if (tr.group === 'draw') need(tr.keys.every(k => k.v.length === d.slots.length && new Set(k.v).size === d.slots.length && k.v.every(n => names.slots.has(n))),
       `애니메이션 '${a}'의 그리는 순서가 슬롯과 맞지 않습니다`);
   }
   return d;
 }
 
-return { RAD, IDENT, QUAD, STEPS, CHANNELS, parts, frame, join, split, inside, overlay, sizeOf, spline, along, drawOrder, upgrade, wrap, lerp, clamp, mat, mul, inv, det, apply, dist, ease, sample, tracks, duration, samplePose, mixPose,
-  solve, setupWorld, attachment, bindVerts, skinner, worldVerts, Player, Renderer, camera, loadImage, validate };
+return { RAD, IDENT, QUAD, STEPS, CHANNELS, parts, frame, join, split, inside, overlay, sizeOf, spline, along, drawOrder, upgrade, wrap, lerp, clamp, mat, mul, inv, det, apply, dist, ease, sample, tracks, duration, samplePose, mixPose, shapeTime, applyParams,
+  solve, setupWorld, attachment, bindVerts, skinner, worldVerts, gridMat, gridRest, gridVerts, bend, Player, Renderer, camera, loadImage, validate };
 });

@@ -71,6 +71,9 @@
   .row > .pick { flex: 1; text-align: left; background: none; overflow: hidden; text-overflow: ellipsis; }
   .row > .pick[aria-pressed=true] { background: color-mix(in srgb, var(--pencil-deep) 60%, var(--raise)); color: #fff; box-shadow: inset 2px 0 var(--pencil); }
   .row small { color: var(--dim); }
+  .param { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; margin-bottom: 4px; }
+  .param .pick { text-align: left; background: none; overflow: hidden; text-overflow: ellipsis; } .param .pick[aria-pressed=true] { background: color-mix(in srgb, var(--pencil-deep) 60%, var(--raise)); color: #fff; box-shadow: inset 2px 0 var(--pencil); }
+  .param output { color: var(--dim); font-variant-numeric: tabular-nums; } .param input { grid-column: 1 / -1; width: 100%; }
   .row .mini { padding: 0 8px; }
   .row .mini svg { width: 16px; height: 16px; display: block; }
   .row .mini[aria-label][aria-pressed] { background: none; color: var(--ink); } .row .mini[aria-label][aria-pressed=false] svg { opacity: .25; }
@@ -150,7 +153,7 @@
   <dt>Tab</dt><dd>셋업과 애니메이션 오가기</dd><dt>V, R, S</dt><dd>이동, 회전, 크기</dd><dt>B, M, W</dt><dd>본 만들기, 메시 정점, 가중치 칠하기</dd>
   <dt>A</dt><dd>본만 옮기기. 그림과 아래 본은 제자리에 둡니다</dd><dt>H, F</dt><dd>본 보이기, 화면에 맞추기</dd><dt>휠, 오른쪽 버튼 끌기</dt><dd>확대, 화면 옮기기</dd>
   <dt>Ctrl+클릭, Shift+클릭</dt><dd>슬롯 여러 개 고르기 (목록과 화면)</dd><dt>목록에서 끌기</dt><dd>그림을 다른 본에 달기, 본의 부모 바꾸기, 그리는 순서 바꾸기</dd><dt>[ ]</dt><dd>그리는 순서 뒤로, 앞으로. 가중치 도구에서는 붓 크기</dd>
-  <dt>메시에서 두 번 누르기</dt><dd>정점 만들기. Delete로 지웁니다</dd><dt>정점 Alt+끌기, Ctrl+끌기</dt><dd>고른 점들을 키우거나 줄이기, 돌리기</dd>
+  <dt>메시에서 두 번 누르기</dt><dd>정점 만들기. Delete로 지웁니다</dd><dt>정점 Alt+끌기, Ctrl+끌기</dt><dd>고른 점들을 키우거나 줄이기, 돌리기. 격자의 점도 같습니다</dd>
   <dt>Space, ← →, Home</dt><dd>재생, 한 프레임씩 옮기기, 처음으로</dd><dt>K</dt><dd>지금 모습으로 키 추가</dd><dt>Ctrl+C, Ctrl+V</dt><dd>키 복사, 붙이기</dd><dt>키를 Alt+끌기</dt><dd>고른 키들의 간격을 늘리거나 줄이기</dd>
   <dt>Ctrl+S, Ctrl+Z, Ctrl+Shift+Z</dt><dd>저장, 실행 취소, 다시 실행</dd></dl>
   <form method="dialog" class="btns end"><button class="main">닫기</button></form></dialog>

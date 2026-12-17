@@ -154,7 +154,7 @@ class Raster {
     const { data, pose, setup, world, skin } = p, put = v => { for (let i = 0; i < v.length; i += 2) [v[i], v[i + 1]] = apply(view, v[i], v[i + 1]); return v; };
     let until = null;
     for (const slot of drawOrder(data, pose)) {
-      const s = pose.slots[slot.name], att = attachment(data, skin, slot.name, s.att), verts = () => put(worldVerts(data, setup, world, slot, att, pose.deform[slot.name]));
+      const s = pose.slots[slot.name], att = attachment(data, skin, slot.name, s.att), verts = () => put(worldVerts(data, setup, world, slot, att, pose));
       if (att?.clip) { const m = new Uint8Array(this.w * this.h); this.fill(verts(), att.uvs, att.tris, i => { m[i] = 1; }); this.mask = m; until = att.end; }
       else if (att?.image && s.color[3] > 0) this.draw(att.image, verts(), att.uvs || QUAD.uvs, att.tris || QUAD.tris, s.color, slot.blend, data.images[att.image]);
       if (until === slot.name) { this.mask = null; until = null; }

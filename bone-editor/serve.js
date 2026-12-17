@@ -5,10 +5,10 @@ const fs = require('node:fs'), path = require('node:path'), http = require('node
 const Core = require('./core.js');
 const { replaceFile } = require('./project.js');
 
-const FILES = { 'index.html': 'text/html', ...Object.fromEntries(['runtime', 'geom', 'psd', 'encode', 'core', 'sample', 'editor', 'viewport', 'timeline', 'panels', 'film'].map(n => [n + '.js', 'text/javascript'])) };
+const FILES = { 'index.html': 'text/html', 'viewer.html': 'text/html', ...Object.fromEntries(['runtime', 'geom', 'psd', 'encode', 'core', 'sample', 'editor', 'viewport', 'timeline', 'panels', 'film'].map(n => [n + '.js', 'text/javascript'])) };
 const stamp = file => { const s = fs.statSync(file); return `${s.mtimeMs}-${s.size}`; };
 
-function serve(file, { port = 0, browser = true } = {}) {
+function serve(file, { port = 0, browser = true, page = '' } = {}) {
   const open = new Set();
   const server = http.createServer((req, res) => {
     const end = (code, body = '', head = {}) => { res.writeHead(code, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...head }); res.end(body); };
@@ -55,7 +55,7 @@ function serve(file, { port = 0, browser = true } = {}) {
   return new Promise((ok, no) => {
     server.on('error', e => no(e.code === 'EADDRINUSE' ? new Error(`포트 ${port}은(는) 이미 쓰고 있습니다. 다른 번호를 주세요`) : e));
     server.listen(port, '127.0.0.1', () => {
-      const url = `http://127.0.0.1:${server.address().port}/#project`;
+      const url = `http://127.0.0.1:${server.address().port}/${page}#project`;
       const show = () => {
         const [cmd, ...args] = { win32: ['rundll32', 'url.dll,FileProtocolHandler', url], darwin: ['open', url] }[process.platform] || ['xdg-open', url];
         spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();

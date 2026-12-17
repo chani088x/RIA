@@ -139,7 +139,7 @@ namespace Bone2D
             for (int g = 0; g < constraints.Length; g++) for (int c = 0; c < constraints[g].Length; c++) for (int p = 0; p < constraints[g][c].Length; p++)
                 Lerp(a.constraints[g][c][p], constraints[g][c][p], k);
         }
-        // 이 포즈 위에 e의 키가 있는 값만 덮는다. 섞을 수 없는 것(이미지, 그리는 순서)은 세기가 절반이 넘으면 바뀐다.
+        // 이 포즈 위에 e의 키가 있는 값만 덮는다. 섞을 수 없는 것(이미지, 그리는 순서)은 세기가 절반이 넘으면 바뀐다. 더하는 중이면 셋업과 같은 것은 그대로 둔다.
         internal void Overlay(Data d, Entry top, Entry e)
         {
             Anim a = e.anim;
@@ -167,7 +167,7 @@ namespace Bone2D
                 if (Has(a.att[i]) && e.Weight(top, 1, i, 0, null) >= .5)
                 {
                     string want = a.att[i][At(a.att[i], t)].text;
-                    if (want != att[i]) { att[i] = want; deform[i] = null; }
+                    if (want != att[i] && !(add && want == d.slots[i].att)) { att[i] = want; deform[i] = null; }
                 }
                 if (Has(a.color[i]) && (w = e.Weight(top, 1, i, 1, null)) != 0) { Read(a.color[i], t, tmp); for (int j = 0; j < 4; j++) color[i][j] = Over(color[i][j], tmp[j], d.slots[i].color[j]); }
                 if (att[i] == null || !a.deform[i].TryGetValue(att[i], out var keys) || !Has(keys) || (w = e.Weight(top, 2, i, 0, att[i])) == 0) continue;
@@ -181,18 +181,19 @@ namespace Bone2D
             {
                 var keys = a.constraints[g][k][p];
                 if (!Has(keys) || (w = e.Weight(top, 3 + g, k, p, null)) == 0) continue;
-                Read(keys, t, tmp);
                 var to = constraints[g][k][p];
-                for (int j = 0; j < to.Length; j++) to[j] = Over(to[j], tmp[j], d.constraints[g][k].values[p][j]);
+                if (wide.Length < to.Length) wide = new double[to.Length];
+                Read(keys, t, wide);
+                for (int j = 0; j < to.Length; j++) to[j] = Over(to[j], wide[j], d.constraints[g][k].values[p][j]);
             }
-            if (Has(a.order) && e.Weight(top, 7, 0, 0, null) >= .5) order = a.order[At(a.order, t)].order;
+            if (Has(a.order) && e.Weight(top, 9, 0, 0, null) >= .5 && !(add && Rest(a.order[At(a.order, t)].order))) order = a.order[At(a.order, t)].order;
         }
+        static bool Rest(int[] list) { for (int i = 0; i < list.Length; i++) if (list[i] != i) return false; return true; }
         static double Lerp(double a, double b, double k) => a + (b - a) * k;
         static void Lerp(double[] a, double[] b, double k) { for (int i = 0; i < b.Length; i++) b[i] = Lerp(a[i], b[i], k); }
     }
 
     // 트랙 하나에서 재생 중인 애니메이션. Play가 돌려준다.
-    // speed를 0으로 두고 t를 직접 바꾸면 값으로 움직이는 자세(고개 돌리기 등)가 된다.
     public sealed class Entry
     {
         public double t, speed = 1, alpha = 1; // 지금 시간(초), 빠르기, 세기(0~1)
@@ -231,12 +232,17 @@ namespace Bone2D
         readonly Mat[] local;
         readonly Bob[] bobs;
         readonly List<Entry> tracks = new List<Entry>();
+        readonly Entry[] shapes, corners;        // 파라미터와 대각선 보정의 모양을 더하는 데 쓴다
+        readonly (double value, double weight)[] held; // 코드에서 정한 파라미터 값
 
         public Player(Data data)
         {
             this.data = data;
             world = new Mat[data.bones.Length]; local = new Mat[data.bones.Length]; bobs = new Bob[data.bones.Length];
             still = new Pose(data);
+            shapes = data.constraints[Data.Params].Select(p => new Entry { anim = p.shape, add = true }).ToArray();
+            corners = data.corners.Select(c => new Entry { anim = c.shape, add = true }).ToArray();
+            held = new (double, double)[shapes.Length];
             Update(0);
         }
 
@@ -248,6 +254,8 @@ namespace Bone2D
             while (tracks.Count <= track) tracks.Add(null);
             return tracks[track] = new Entry { anim = anim, loop = loop, from = fade > 0 ? tracks[track] : null, fade = fade, pose = track == 0 ? new Pose(data) : null };
         }
+        // 파라미터를 코드에서 정한다(마우스 따라보기, 마이크 입 모양). weight는 동작이 정한 값 대신 이 값을 쓰는 비율이고, value가 null이면 놓아 준다
+        public void Set(string name, double? value, double weight = 1) => held[data.ParamIndex(name)] = value == null ? default : (value.Value, weight);
         public void Stop() { if (tracks.Count > 0) tracks[0] = null; } // 트랙 0이 셋업 포즈로 돌아간다
         public bool Finished => tracks.Count > 0 && tracks[0] != null && tracks[0].Finished;
 
@@ -257,6 +265,7 @@ namespace Bone2D
             if (tracks.Count == 0 || tracks[0] == null) { pose = still; pose.Sample(data, null, 0); }
             else pose = Base(tracks[0]);
             for (int i = 1; i < tracks.Count; i++) if (tracks[i] != null) Lay(tracks[i], tracks[i]);
+            Shape();
             Solve(dt);
             // 이벤트를 받은 쪽이 Play를 불러도 되게 번호로 돈다
             for (int i = 0; i < tracks.Count; i++) if (tracks[i] != null) Fire(tracks[i]);
@@ -278,6 +287,35 @@ namespace Bone2D
             if (e.from != null) Lay(top, e.from);
             pose.Overlay(data, top, e);
         }
+
+        // 동작에는 값만 들어 있고 모양은 여기서 더한다. 모양 애니메이션을 바로 재생하는 중이면 이미 포즈에 들어 있어서 건너뛴다
+        void Shape()
+        {
+            var values = pose.constraints[Data.Params];
+            for (int i = 0; i < held.Length; i++) values[i][0][0] = Lerp(values[i][0][0], held[i].value, held[i].weight);
+            for (int i = 0; i < shapes.Length; i++)
+            {
+                var p = data.constraints[Data.Params][i];
+                if (Playing(p.shape)) continue;
+                shapes[i].t = (Math.Min(Math.Max(values[i][0][0], p.min), p.max) - p.min) / (p.max - p.min) * p.shape.duration;
+                pose.Overlay(data, shapes[i], shapes[i]);
+            }
+            for (int i = 0; i < corners.Length; i++)
+            {
+                var c = data.corners[i];
+                if (Playing(c.shape)) continue;
+                double w = 1;
+                for (int j = 0; j < c.on.Length; j++)
+                {
+                    double rest = data.constraints[Data.Params][c.on[j]].values[0][0];
+                    w *= Math.Min(Math.Max((values[c.on[j]][0][0] - rest) / (c.at[j] - rest), 0), 1);
+                }
+                if (w == 0) continue;
+                corners[i].alpha = w;
+                pose.Overlay(data, corners[i], corners[i]);
+            }
+        }
+        bool Playing(Anim a) { foreach (var e in tracks) if (e != null && e.anim == a) return true; return false; }
 
         // 지난번 이후로 지나간 이벤트를 시간 순서대로 알린다. 사라지는 중인 이전 애니메이션은 알리지 않는다.
         readonly List<(double t, int n, int i)> hits = new List<(double, int, int)>();
@@ -492,7 +530,42 @@ namespace Bone2D
                     verts[i] += m.X(x, y) * k; verts[i + 1] += m.Y(x, y) * k;
                 }
             }
+            foreach (var l in data.lattices) if (l.only == null || l.only[slot]) Warp(l, slot, att, n);
             return verts;
+        }
+
+        // ── 격자 ── runtime.js의 warp, bend, cubic과 같다
+        readonly double[] wx = new double[4], wy = new double[4];
+        void Warp(Lattice l, int slot, Attachment att, int n)
+        {
+            var points = pose.constraints[Data.Lattices][l.index][0];
+            bool on = false, under = att.bones == null && l.below[data.slots[slot].bone];
+            for (int i = 0; i < points.Length && !on; i++) on = points[i] != 0;
+            if (att.bones != null) foreach (int b in att.bones) under |= l.below[b];
+            if (!on || !under) return;
+            Mat m = world[l.bone] * l.grid, to = m.Inv();
+            for (int i = 0; i < n; i += 2)
+            {
+                double share = 1;
+                if (att.bones != null) { share = 0; for (int b = 0; b < att.bones.Length; b++) if (l.below[att.bones[b]]) share += att.weights[b][i / 2]; }
+                if (share == 0) continue;
+                double u = Math.Min(Math.Max(to.X(verts[i], verts[i + 1]) / l.w + .5, 0), 1) * (l.cols - 1), v = Math.Min(Math.Max(.5 - to.Y(verts[i], verts[i + 1]) / l.h, 0), 1) * (l.rows - 1), dx = 0, dy = 0;
+                int c = Math.Min(l.cols - 2, (int)u), r = Math.Min(l.rows - 2, (int)v);
+                Cubic(wx, u - c, c, l.cols); Cubic(wy, v - r, r, l.rows);
+                for (int y = 0; y < 4; y++) if (wy[y] != 0) for (int x = 0; x < 4; x++) if (wx[x] != 0)
+                {
+                    int k = ((r + y - 1) * l.cols + c + x - 1) * 2;
+                    dx += points[k] * wx[x] * wy[y]; dy += points[k + 1] * wx[x] * wy[y];
+                }
+                verts[i] += (m.a * dx + m.c * dy) * share; verts[i + 1] += (m.b * dx + m.d * dy) * share;
+            }
+        }
+        static void Cubic(double[] w, double u, int i, int n)
+        {
+            double q = u * u, c = q * u, far = n > 2 ? 3 : 2, more = n > 2 ? 1 : 0;
+            w[0] = (2 * q - u - c) / 2; w[1] = (2 - 5 * q + 3 * c) / 2; w[2] = (u + 4 * q - 3 * c) / 2; w[3] = (c - q) / 2;
+            if (i == 0) { double k = w[0]; w[0] = 0; w[1] += far * k; w[2] -= (far - 1 + more) * k; w[3] += more * k; }
+            if (i == n - 2) { double k = w[3]; w[3] = 0; w[2] += far * k; w[1] -= (far - 1 + more) * k; w[0] += more * k; }
         }
     }
 }

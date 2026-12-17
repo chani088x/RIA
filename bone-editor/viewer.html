@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>뼈대 뷰어</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --desk: #2b3138; --raise: #39414a; --line: #4a535e; --ink: #e6eaee; --dim: #a3adb8; --stage: #ccd1d7; --pencil: #85b4ff; --pencil-deep: #1c5fcc; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 272px; background: var(--desk); color: var(--ink);
+    font: 13px/1.4 Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; overflow: hidden; }
+  body.bare { grid-template-columns: minmax(0, 1fr) 0; } body.bare aside { display: none; }
+  button, select { font: inherit; color: inherit; background: var(--raise); border: 1px solid transparent; border-radius: 4px; height: 28px; padding: 0 8px; white-space: nowrap; cursor: pointer; }
+  button:hover { border-color: var(--line); }
+  button:disabled { opacity: .4; cursor: default; }
+  button[aria-pressed=true] { background: var(--pencil); color: #14181d; }
+  input[type=range], input[type=checkbox] { accent-color: var(--pencil); margin: 0; }
+  input[type=color] { width: 48px; height: 28px; padding: 2px; background: var(--raise); border: 0; border-radius: 4px; }
+  :focus-visible { outline: 2px solid var(--pencil); outline-offset: 1px; }
+  [hidden] { display: none !important; }
+
+  #stage { position: relative; overflow: hidden; touch-action: none; background: var(--stage); cursor: grab; }
+  #stage.drag { cursor: grabbing; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; color: #2b3138; text-align: center; cursor: default; }
+  #empty p { margin: 0; max-width: 32em; } #empty p:first-child { font-size: 20px; font-weight: 600; }
+  #empty button { color: var(--ink); height: 36px; padding: 0 16px; }
+  #toast { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; max-width: 90%; background: var(--desk); border: 1px solid var(--line); padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .15s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+
+  #bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+  #bar input { flex: 1; min-width: 0; }
+  #play { width: 64px; }
+  #time { min-width: 88px; color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
+
+  aside { grid-area: 1 / 2 / 3 / 3; overflow: auto; padding: 16px; border-left: 1px solid var(--line); }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+  h2 { font-size: 13px; font-weight: 600; margin: 24px 0 8px; }
+  .row { display: flex; align-items: center; gap: 4px; min-height: 32px; }
+  .row > .pick { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; background: none; }
+  .row > .pick[aria-pressed=true] { background: var(--pencil-deep); color: #fff; }
+  .row > .lay { color: var(--dim); background: none; } .row > .lay[aria-pressed=true] { color: #14181d; background: var(--pencil); }
+  label.row { gap: 8px; cursor: pointer; }
+  .val input[type=checkbox] { justify-self: start; }
+  .val { display: grid; grid-template-columns: 16px 72px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 32px; }
+  .note { color: var(--dim); margin: 24px 0 0; }
+  @media (max-width: 720px) {
+    body { grid-template: minmax(0, 1fr) auto min(44vh, 340px) / minmax(0, 1fr); }
+    body.bare { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+    aside { grid-area: 3 / 1 / 4 / 2; border: 0; border-top: 1px solid var(--line); }
+    .row, .val { min-height: 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+
+<main id="stage">
+  <canvas id="c" aria-label="캐릭터 화면"></canvas>
+  <div id="empty"><p>움직여 볼 캐릭터를 여기에 놓으세요</p><p>에디터에서 저장한 .bones.json 파일입니다</p><button id="first">파일 열기</button></div>
+  <div id="toast" role="status"></div>
+</main>
+<div id="bar">
+  <button id="play" disabled>멈춤</button>
+  <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="재생 위치" disabled>
+  <span id="time">0.00초</span>
+  <select id="speed" aria-label="빠르기"><option value=".25">0.25배</option><option value=".5">0.5배</option><option value="1" selected>1배</option><option value="2">2배</option></select>
+</div>
+<aside>
+  <h1 id="name">열린 파일 없음</h1>
+  <button id="open">파일 열기</button>
+  <div id="panel" hidden>
+    <h2>동작</h2><div id="moves"></div>
+    <div id="hands"><h2>직접 움직이기</h2>
+      <label class="row" id="follow-row"><input id="follow" type="checkbox" checked>마우스 따라보기</label><div id="values"></div></div>
+    <div id="skins" hidden><h2>스킨</h2><select id="skin" aria-label="스킨"></select></div>
+    <h2>화면</h2>
+    <div class="row"><label class="row"><input id="bg" type="color" value="#ccd1d7">배경색</label><button id="fit">화면에 맞추기</button></div>
+    <p class="note">끌면 캐릭터가 옮겨지고 휠로 확대합니다. 손가락으로는 하나로 시선을, 둘로 자리와 크기를 바꿉니다. 스페이스는 멈춤, H는 이 패널 숨기기입니다.</p>
+  </div>
+</aside>
+<input id="file" type="file" accept=".json" hidden>
+
+<script src="runtime.js"></script><script src="geom.js"></script><script src="core.js"></script>
+<script>
+/* 보기 전용 화면. 파일을 고치거나 저장하지 않는다.
+   트랙 순서: 동작 하나 → 겹친 동작들 → 고개(HEAD) → 직접 잡은 값들. 뒤의 것이 앞의 것을 덮는다.
+   파라미터가 있는 파일은 고개와 값을 player.set으로 정한다. 파라미터가 생기기 전에 만든 파일은 자세 애니메이션을 트랙에 얹어 흉내 낸다. */
+'use strict';
+const B = Bone2D, $ = s => document.querySelector(s), stage = $('#stage'), canvas = $('#c');
+const LABEL = { 각도X: '고개 좌우', 각도Y: '고개 위아래', 시선X: '눈 좌우', 시선Y: '눈 위아래', 눈감기: '눈 감기', 입벌리기: '입 벌리기', 눈모양: '눈 감기', 입모양: '입 벌리기' }, ANGLES = ['각도X', '각도Y'];
+const axis = n => /(^| )(각도|시선)[XY]$/.test(n), param = n => doc.params.find(p => p.name === n); // 합친 파일에서는 이름 앞에 캐릭터가 붙는다(미쿠 각도X)
+const LIMIT = .85; // 마우스를 따라갈 때 고개를 끝까지 돌리지는 않는다
+const SWAY = .3; // 끌어 옮길 때 머리카락과 옷이 뒤처지는 정도. 그대로 다 주면 앞머리가 눈을 덮는다
+const view = { x: 0, y: 0, z: 1 }, over = new Set(), held = {}; // 겹친 동작, 직접 잡은 값 {이름: 값}. 예전 파일에서는 값이 초다
+let renderer, doc, player, loops = [], values = [], main = null, playing = true, head = null, fitted = true, opening = 0;
+
+// ── 파일 ──
+const toast = (text, t = $('#toast')) => { t.textContent = text; t.classList.add('on'); clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('on'), 4000); };
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast(e.message); } };
+async function show(bytes, name, again = false) { // again: 같은 파일이 바뀌어 다시 읽을 때는 고른 것과 화면을 그대로 둔다
+  const turn = ++opening, next = Core.read(bytes), pics = await Promise.all(Object.entries(next.srcs).map(async ([n, src]) => [n, await B.loadImage(src)]));
+  if (turn !== opening) return; // 읽는 사이에 다른 파일을 열었다
+  renderer ||= new B.Renderer(canvas);
+  for (const k in renderer.tex) if (k !== '@white') { renderer.gl.deleteTexture(renderer.tex[k]); delete renderer.tex[k]; delete renderer.sources[k]; }
+  for (const [n, img] of pics) renderer.setTexture(n, img);
+  doc = next.doc; player = new B.Player(doc);
+  // 처음과 끝이 이어지는 것은 동작이고, 다른 것은 값으로 움직이는 자세(고개 각도, 눈 감기)다. 꽃잎처럼 몇 바퀴 도는 것이 섞여 있어 절반으로 가른다
+  const loop = a => { const all = [...B.tracks(doc.anims[a])].filter(t => t.group !== 'events' && t.keys.length); return all.filter(t => JSON.stringify(t.keys[0].v) !== JSON.stringify(t.keys.at(-1).v)).length <= all.length / 2; }, all = Object.keys(doc.anims);
+  const shapes = new Set([...doc.params, ...doc.corners].map(p => p.anim)), move = shapes.size ? n => !shapes.has(n) : loop;
+  loops = all.filter(move); values = shapes.size ? doc.params.map(p => p.name) : all.filter(n => !move(n));
+  if (!loops.includes(main) || !again) main = loops.includes('대기') ? '대기' : loops[0] ?? null;
+  if (!again) { over.clear(); for (const n of ['눈깜빡임', '입움직임']) if (loops.includes(n)) over.add(n); for (const n in held) delete held[n]; }
+  for (const n of over) if (!loops.includes(n)) over.delete(n);
+  for (const n in held) if (!values.includes(n)) delete held[n];
+  if (!again || !doc.skins[$('#skin').value]) $('#skin').replaceChildren(...Object.keys(doc.skins).map(s => new Option(s === 'default' ? '기본' : s, s)));
+  player.skin = $('#skin').value; $('#skins').hidden = Object.keys(doc.skins).length < 2;
+  start(); head = makeHead(); panel();
+  $('#name').textContent = name; document.title = `${name} 뷰어`; $('#empty').hidden = true; $('#panel').hidden = false; $('#play').disabled = false; $('#seek').disabled = !main;
+  if (!again) { playing = true; fit(); }
+}
+const plain = n => n.replace(/(\.bones)?\.json$/i, '').replace(/-parts$/, '');
+const openFile = guard(async f => { live?.close(); live = null; history.replaceState(null, '', location.pathname); await show(new Uint8Array(await f.arrayBuffer()), plain(f.name)); });
+let live = null; // bone view로 열었으면 파일이 바뀔 때마다 다시 읽는다
+const loadLive = guard(async again => {
+  const r = await fetch('project');
+  if (!r.ok) throw new Error('프로젝트 파일을 읽지 못했습니다');
+  await show(new Uint8Array(await r.arrayBuffer()), plain(decodeURIComponent(r.headers.get('X-Name'))), again);
+});
+
+// ── 트랙 ──
+function start(fade = 0) { // 겹친 동작은 본 동작과 때를 맞춰 처음부터 튼다
+  player.play(main, fade, true, 0);
+  loops.forEach((n, i) => player.play(over.has(n) && n !== main ? n : null, fade, true, i + 1));
+}
+function lay(n) { const e = player.play(over.has(n) && n !== main ? n : null, .2, true, loops.indexOf(n) + 1); e.t = player.tracks[0].t; }
+const hold = (i, anim, add) => player.tracks[i] = { anim, loop: false, t: 0, dur: B.duration(anim), from: null, fade: 0, age: 0, seen: -1, speed: 0, alpha: 0, add };
+// 원래 그림과 가장 가까운 때. 그림을 바꿔 끼우는 것(입)은 0초가 다문 입이다
+function restOf(anim) {
+  if ([...B.tracks(anim)].some(t => t.prop === 'att')) return 0;
+  const all = [...B.tracks(anim)].filter(t => ['bones', 'deform', 'lattices'].includes(t.group)), times = [...new Set(all.flatMap(t => t.keys.map(k => k.t)))];
+  const off = t => all.reduce((n, tr) => n + B.sample(tr.keys, t).reduce((m, v) => m + Math.abs(v - (tr.prop === 'scale' ? 1 : 0)), 0), 0);
+  return times.reduce((a, t) => off(t) < a[0] - 1e-6 ? [off(t), t] : a, [Infinity, 0])[1];
+}
+// 고개: 동작이 하던 고개 짓을 걷어 내고(rest) 그 위에 좌우, 위아래, 눈동자와 몸의 기울기를 더한다
+function makeHead() {
+  const named = re => doc.bones.filter(b => re.test(b.name)), gaze = named(/(^| )(왼|오른)?시선$/), angles = values.filter(axis), skull = named(/(^| )머리$/);
+  if (!angles.length && !gaze.length) return null;
+  const rest = { bones: {}, deform: {}, lattices: {} }, sides = { bones: {} }, ups = { bones: {} }, at = loops.length + 1, key = (a, b) => [{ t: 0, v: a.map(v => -v) }, { t: 1, v: a.map(() => 0) }, { t: 2, v: b || a }];
+  if (!doc.params.length) for (const a of angles) for (const { group, name, prop, keys } of B.tracks(doc.anims[a])) if (rest[group]) (rest[group][name] ||= {})[prop] = [{ t: 0, v: B.sample(keys, restOf(doc.anims[a])) }];
+  if (!doc.params.length) for (const b of gaze) {
+    const s = doc.slots.find(s => s.bone === b.name), a = s && B.attachment(doc, player.skin, s.name, s.att); if (!a) continue;
+    const xs = B.worldVerts(doc, player.setup, player.setup, s, a).filter((_, i) => !(i % 2)), w = Math.max(...xs) - Math.min(...xs), m = B.inv(player.setup[b.parent]), local = (x, y) => [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
+    rest.bones[b.name] = { translate: [{ t: 0, v: [0, 0] }] }; sides.bones[b.name] = { translate: key(local(w * .2, 0)) }; ups.bones[b.name] = { translate: key(local(0, w * .09)) };
+  }
+  const lean = { bones: {} }; for (const [list, deg] of [[skull, -1.8], [named(/(^| )몸통$/), -.9]]) for (const b of list) lean.bones[b.name] = { rotate: key([deg]) };
+  const marks = gaze.length ? gaze : skull, up = v => 1 + v;
+  const tilt = [lean, true, now => up(now[Object.keys(now).find(n => /각도X$/.test(n))] || 0)];
+  return { now: Object.fromEntries((doc.params.length ? angles : [...ANGLES, '시선X', '시선Y']).map(n => [n, 0])), k: 0, marks: marks.map(b => b.name),
+    tracks: (doc.params.length ? [tilt] : [[rest, false, () => 0], [sides, true, now => up(now.시선X)], [ups, true, now => up(now.시선Y)], tilt,
+      ...angles.map(a => { const anim = doc.anims[a], mid = restOf(anim), end = B.duration(anim); return [anim, true, now => mid + now[a] * (now[a] > 0 ? end - mid : mid)]; })])
+      .map(([anim, add, t], i) => ({ e: hold(at + i, anim, add), t })) };
+}
+const grip = () => Object.keys(held).some(axis);
+function turnHead(dt) {
+  if (!head) return;
+  const ease = speed => 1 - Math.exp(-dt * speed), from = head.marks.map(n => player.at(n)), mid = ['x', 'y'].map(k => from.reduce((n, p) => n + p[k], 0) / from.length);
+  let want = null;
+  if (grip()) want = n => held[n] ?? held[n.replace('시선', '각도')] ?? 0;
+  else if (pointer && $('#follow').checked && performance.now() - pointer.t < 4000) { // 마우스가 쉬면 동작이 하던 고개 짓으로 돌아간다
+    const c = toScreen(mid), reach = Math.min(stage.clientWidth, stage.clientHeight) * .3, d = [pointer.x - c[0], c[1] - pointer.y], far = Math.hypot(...d, reach);
+    want = n => { const v = d[+/Y$/.test(n)] / far * LIMIT, p = param(n); return p ? v * (v > 0 ? p.max : -p.min) : v; };
+  }
+  head.k += ((want ? 1 : 0) - head.k) * ease(want ? 6 : 2.5);
+  for (const n in head.now) {
+    if (want) head.now[n] += (want(n) - head.now[n]) * ease(/시선.$/.test(n) ? 14 : 6); // 눈이 먼저, 고개가 뒤에
+    if (param(n)) player.set(n, head.now[n], head.k); else if (!(n in held) && sliders[n]) sliders[n].value = head.now[n] * head.k;
+  }
+  for (const { e, t } of head.tracks) { e.t = t(head.now); e.alpha = head.k; }
+}
+// 고개 말고 직접 잡은 값(눈 감기, 입 벌리기)
+function holdValues() {
+  if (doc.params.length) return values.filter(n => !axis(n)).forEach(n => player.set(n, held[n] ?? null));
+  const base = loops.length + 1 + (head?.tracks.length || 0);
+  values.filter(a => !axis(a)).forEach((a, i) => { if (a in held) Object.assign(hold(base + i, doc.anims[a], false), { t: held[a], alpha: 1 }); else player.tracks[base + i] = undefined; });
+}
+
+// ── 패널 ──
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let sliders = {}, checks = {};
+const press = (b, on) => b.setAttribute('aria-pressed', on);
+function panel() {
+  $('#moves').replaceChildren(...loops.map(n => {
+    const pick = el('button', { className: 'pick', textContent: n, onclick: () => { main = n; start(.25); playing = true; panel(); } }), add = el('button', { className: 'lay', textContent: '겹치기', disabled: n === main, onclick: () => { over.has(n) ? over.delete(n) : over.add(n); lay(n); panel(); } });
+    press(pick, n === main); press(add, over.has(n) && n !== main); add.setAttribute('aria-label', `${n} 겹치기`);
+    return el('div', { className: 'row' }, pick, add);
+  }));
+  if (!loops.length) $('#moves').append(el('p', { className: 'note', textContent: '이 파일에는 재생할 동작이 없습니다' }));
+  sliders = {}; checks = {};
+  $('#values').replaceChildren(...values.map(n => {
+    const turn = axis(n), p = param(n) || (turn ? { min: -1, max: 1, value: [0] } : { min: 0, max: B.duration(doc.anims[n]), value: [restOf(doc.anims[n])] }), label = n.replace(/\S+$/, w => LABEL[w] || w);
+    const s = sliders[n] = el('input', { type: 'range', min: p.min, max: p.max, step: 'any', oninput: () => { c.checked = true; c.onchange(); } });
+    s.value = held[n] ?? p.value[0];
+    const c = checks[n] = el('input', { type: 'checkbox', checked: n in held, title: '이 값으로 잡아 두기', onchange: () => { if (c.checked) held[n] = +s.value; else delete held[n]; if (turn && c.checked) $('#follow').checked = false; holdValues(); } });
+    s.setAttribute('aria-label', label); c.setAttribute('aria-label', `${label} 잡아 두기`);
+    return el('div', { className: 'val' }, c, el('span', { textContent: label }), s);
+  }));
+  $('#follow-row').hidden = !head; $('#hands').hidden = !head && !values.length;
+  holdValues();
+}
+$('#follow').onchange = e => { if (e.target.checked) for (const n of Object.keys(held).filter(axis)) { delete held[n]; checks[n].checked = false; } };
+$('#skin').onchange = e => { player.skin = e.target.value; };
+for (const b of ['#open', '#first']) $(b).onclick = () => $('#file').click();
+$('#file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); };
+$('#play').onclick = () => { playing = !playing; };
+const seek = t => { playing = false; for (const e of player.tracks.slice(0, loops.length + 1)) if (e) e.t = t; player.phys = {}; };
+$('#seek').oninput = e => seek(+e.target.value);
+$('#fit').onclick = () => fit();
+
+// ── 화면 ──
+const toScreen = ([x, y]) => [(x - view.x) * view.z + stage.clientWidth / 2, (view.y - y) * view.z + stage.clientHeight / 2];
+const toWorld = (x, y) => [(x - stage.clientWidth / 2) / view.z + view.x, view.y - (y - stage.clientHeight / 2) / view.z];
+function fit() {
+  const p = new B.Player(doc); p.skin = player.skin; p.play(main); p.update(0);
+  const [x0, y0, x1, y1] = Core.bounds(p); if (!Number.isFinite(x0)) return;
+  Object.assign(view, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: Math.min(stage.clientWidth / (x1 - x0), stage.clientHeight / (y1 - y0)) * .9 }); fitted = true;
+}
+function zoom(x, y, by) { const a = toWorld(x, y); view.z = B.clamp(view.z * by, .02, 20); const b = toWorld(x, y); view.x += a[0] - b[0]; view.y += a[1] - b[1]; fitted = false; }
+function drag(dx, dy) { view.x -= dx / view.z; view.y += dy / view.z; player.move(dx / view.z * SWAY, -dy / view.z * SWAY); fitted = false; }
+let pointer = null; const fingers = new Map();
+const spot = e => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now() }; };
+canvas.addEventListener('pointerdown', e => { if (!doc || e.button) return; canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, spot(e)); if (e.pointerType === 'mouse') stage.classList.add('drag'); else pointer = spot(e); });
+canvas.addEventListener('pointermove', e => {
+  if (!doc) return;
+  const now = spot(e), was = fingers.get(e.pointerId);
+  if (fingers.size === 2 && was) {
+    const [other] = [...fingers].find(([id]) => id !== e.pointerId).slice(1), gap = p => Math.hypot(p.x - other.x, p.y - other.y);
+    drag((now.x - was.x) / 2, (now.y - was.y) / 2); zoom((now.x + other.x) / 2, (now.y + other.y) / 2, gap(now) / (gap(was) || 1));
+  } else if (was && e.pointerType === 'mouse') drag(now.x - was.x, now.y - was.y);
+  if (fingers.size < 2) pointer = now;
+  if (was) fingers.set(e.pointerId, now);
+});
+const lift = e => { fingers.delete(e.pointerId); stage.classList.remove('drag'); if (e.pointerType !== 'mouse') pointer = null; };
+canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
+canvas.addEventListener('pointerleave', e => { if (!fingers.size) pointer = null; });
+stage.addEventListener('wheel', e => { e.preventDefault(); if (!doc) return; const p = spot(e); zoom(p.x, p.y, Math.exp(-e.deltaY * .0015)); }, { passive: false });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+addEventListener('keydown', e => {
+  if (!doc || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'KeyH') document.body.classList.toggle('bare');
+  else if (e.code === 'KeyF') fit();
+  else if (e.target.matches('button, input, select')) return;
+  else if (e.code === 'Space') { e.preventDefault(); playing = !playing; }
+  else if (['ArrowLeft', 'ArrowRight'].includes(e.code) && main) seek(Math.max(0, player.time + (e.code === 'ArrowLeft' ? -1 : 1) / Core.FPS));
+});
+new ResizeObserver(() => { if (doc && fitted) fit(); }).observe(stage);
+
+let last = performance.now();
+function tick(now) {
+  requestAnimationFrame(tick);
+  const dt = Math.min((now - last) / 1000, .1); last = now;
+  if (!doc) return;
+  const dpr = devicePixelRatio || 1, w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr);
+  if (!w || !h) return;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  turnHead(dt);
+  for (const e of player.tracks.slice(0, loops.length + 1)) if (e) e.speed = playing ? 1 : 0; // 멈춰도 흔들림은 살아 있어야 고개를 돌릴 때 머리카락이 따라온다
+  player.update(dt * (playing ? +$('#speed').value : 1));
+  for (const p of doc.params) if (!(p.name in held)) sliders[p.name].value = player.pose.params[p.name].value[0]; // 막대가 지금 동작의 값을 따라 움직인다
+  const bg = $('#bg').value;
+  renderer.begin(B.camera(canvas, view.x, view.y, view.z * dpr), [1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16) / 255).concat(1));
+  renderer.drawPlayer(player);
+  const dur = player.entry?.dur || 0, bar = $('#seek'); bar.max = dur || 1; bar.value = player.time;
+  $('#time').textContent = `${player.time.toFixed(2)} / ${dur.toFixed(2)}초`; $('#play').textContent = playing ? '멈춤' : '재생';
+}
+requestAnimationFrame(tick);
+
+if (location.hash === '#project') { live = new EventSource('events'); loadLive(false); live.onmessage = () => loadLive(true); }
+</script>
+</html>

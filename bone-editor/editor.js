@@ -1,6 +1,6 @@
 /* 상태, 실행 취소, 파일 입출력. 문서를 고치는 일은 core.js, 화면 그리기는 viewport.js / timeline.js / panels.js */
 'use strict';
-const { IDENT, RAD, mat, mul, inv, det, apply, clamp, wrap, dist, samplePose, solve, setupWorld, attachment, bindVerts, skinner, worldVerts, tracks, duration, sizeOf, spline, drawOrder, CHANNELS } = Bone2D;
+const { IDENT, RAD, mat, mul, inv, det, apply, clamp, wrap, dist, samplePose, solve, setupWorld, attachment, bindVerts, skinner, worldVerts, tracks, duration, sizeOf, spline, drawOrder, shapeTime, applyParams, gridMat, gridRest, gridVerts, CHANNELS } = Bone2D;
 const { FPS, CONS, CURVES, BONE_KEYS, blank, round5, uniq } = Core;
 const $ = s => document.querySelector(s);
 const frameOf = t => Math.round(t * FPS);
@@ -10,6 +10,7 @@ const S = {
   mode: 'setup', tool: 'move', sel: null, anim: null, t: 0, skin: 'default', player: null, fade: .2, speed: 1,
   more: new Set(), // sel 말고 같이 고른 슬롯들
   layers: [], // 재생할 때 위에 겹칠 애니메이션들
+  look: {}, // 모양 애니메이션을 고치는 동안 미리 보는 파라미터 값. 저장하지 않는다
   view: { x: 0, y: 100, z: 1.5 }, verts: new Set(), keys: new Set(), row: null, showBones: true,
   alone: false, // 본만 옮기기: 셋업에서 본을 옮겨도 그림과 자식 본은 제자리에 둔다
   soft: 0, ghost: 0, // 정점을 끌 때 같이 움직일 반경(화면 픽셀), 잔상 간격(프레임). 0이면 끔
@@ -81,7 +82,7 @@ function fixRefs() {
   if (S.mode === 'anim' && !S.anim) S.mode = 'setup';
   if (!bone(S.brush.bone)) S.brush.bone = null;
   for (const set of [S.more, S.hide]) for (const n of [...set]) if (!slot(n)) set.delete(n);
-  S.layers = S.layers.filter(n => S.doc.anims[n]);
+  S.layers = S.layers.filter(n => S.doc.anims[n]); S.look = {};
   S.verts.clear(); S.keys.clear(); S.row = null;
   refresh();
 }
@@ -263,6 +264,12 @@ function createPhysics(name) { added('physics', E.createPhysics(name).name); toa
 function createPath(name) { added('slot', E.createPath(name).slot, 'mesh'); toast('점을 끌면 본들이 곡선을 따라갑니다. 두 번 누르면 점이 늘어납니다'); }
 function createClip(c) { added('slot', E.createClip(c).name, 'mesh'); toast('점을 끌어 보일 부분을 정하세요. 선을 두 번 누르면 점이 늘어납니다'); }
 function createBox(c) { added('slot', E.createBox(`${c.slot.name} 판정`, c.slot.bone, E.corners(c)).name, 'mesh'); toast('점을 끌어 누를 수 있는 부분을 정하세요. 게임에서 hit(x, y)로 알아냅니다'); }
+function createLattice(bone, slots) {
+  const l = E.createLattice(bone, { slots }), flat = E.flatIn(l);
+  for (const c of flat) E.outline(c, cache[c.att.image].alpha);
+  added('lattice', l.name, 'mesh');
+  toast(`애니메이션 모드에서 점을 끌면 안의 그림이 같이 휩니다${flat.length ? `. 휠 수 있게 그림 ${flat.length}개를 메시로 바꿨습니다` : ''}`);
+}
 // 지금 시간의 그리는 순서(뒤에서 앞으로)
 const currentOrder = () => drawOrder(S.doc, samplePose(S.doc, anim(), S.t)).map(s => s.name);
 function setOrder(a) { if (anim()) putKey('draw', 'all', 'order', a, namesOf('slot')); else S.doc.slots = a.map(slot); commit(); }
@@ -294,6 +301,27 @@ function bind(c, names) {
   if (more) toast(`매끄럽게 휘도록 관절 주변에 정점 ${more}개를 더 넣었습니다`);
 }
 
+// ── 파라미터 ──
+const shaping = () => !!anim() && E.isShape(S.anim);
+const paramRange = p => ({ span: p.max - p.min, dur: duration(S.doc.anims[p.anim]) });
+// 화면에 그릴 포즈: 키가 정한 포즈에 파라미터의 모양을 더한 것. 셋업 모드에서는 고치고 있는 원래 그림 그대로다
+function posed(t, pose = samplePose(S.doc, anim(), t)) {
+  if (!anim() || !S.doc.params.length) return pose;
+  const at = shaping() ? { ...S.doc.corners.find(c => c.anim === S.anim)?.at, ...S.look } : {};
+  for (const p of S.doc.params) {
+    if (p.anim === S.anim) { const { span, dur } = paramRange(p); at[p.name] = p.min + (dur && t / dur) * span; } // 모양의 시간이 곧 값이다
+    if (p.name in at) pose.params[p.name].value = [at[p.name]];
+  }
+  return applyParams(S.doc, pose, n => n === S.anim);
+}
+// 동작을 고치는 중이면 지금 시간에 키를 넣고, 모양을 고치는 중이면 미리 보기만 한다
+function setParam(name, v) {
+  stop();
+  const p = con('params', name);
+  if (p.anim === S.anim) S.t = snapT(shapeTime(S.doc, p, v)); else if (shaping()) S.look[name] = v; else putKey('params', name, 'value', [v], p.value);
+}
+function openShape(name) { if (S.mode !== 'anim') setMode('anim'); stop(); pickAnim(name); }
+
 // ── 키 ──
 const putKey = (group, name, prop, value, rest) => E.putKey(anim(), S.t, group, name, prop, value, rest);
 const keyBone = (b, prop, v) => putKey('bones', b.name, prop, BONE_KEYS[prop].of(b, v), BONE_KEYS[prop].rest);
@@ -304,6 +332,8 @@ function keyCurrent() {
   const pose = samplePose(S.doc, a, S.t);
   if (type === 'bone') for (const p of ['translate', 'rotate', 'scale', ...(a.bones?.[name]?.shear ? ['shear'] : [])]) keyBone(bone(name), p, pose.bones[name]);
   else if (type === 'event') return addEvent(name);
+  else if (type === 'param') { if (shaping()) return toast('모양을 고치는 중에는 파라미터의 키를 넣을 수 없습니다. 동작 애니메이션을 고르세요'); putKey('params', name, 'value', pose.params[name].value, con('params', name).value); }
+  else if (type === 'lattice') putKey('lattices', name, 'points', pose.lattices[name].points, con('lattices', name).points);
   else if (CONS.includes(type)) for (const p of CHANNELS[type]) putKey(type, name, p, pose[type][name][p], con(type, name)[p]);
   else for (const n of picked()) {
     const s = slot(n), p = pose.slots[n], att = attachment(S.doc, S.skin, n, p.att);
@@ -390,7 +420,7 @@ function togglePlay() {
 }
 function playLayers() { S.player.tracks.length = 1; S.layers.forEach((n, i) => S.player.play(n, 0, true, i + 1)); }
 function pickAnim(name) {
-  S.anim = name; S.keys.clear(); S.row = null;
+  S.anim = name; S.keys.clear(); S.row = null; S.look = {};
   if (S.player) S.player.play(name, S.fade); else S.t = Math.min(S.t, duration(S.doc.anims[name]));
   refresh();
 }

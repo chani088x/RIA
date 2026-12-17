@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const B = require('./runtime.js'), G = require('./geom.js');
 const near = (a, b, e = 1e-4) => assert(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 const bone = (name, parent, o) => ({ name, parent, x: 0, y: 0, rot: 0, sx: 1, sy: 1, len: 50, ...o });
-const doc = (bones, o) => ({ version: 2, bones, slots: [], ik: [], transform: [], path: [], physics: [], skins: { default: {} }, anims: {}, images: {}, ...o });
+const doc = (bones, o) => ({ version: 3, bones, slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], skins: { default: {} }, anims: {}, images: {}, ...o });
 const meshArea = (pts, t) => { let s = 0; for (let i = 0; i < t.length; i += 3) { const [a, b, c] = [pts[t[i]], pts[t[i + 1]], pts[t[i + 2]]]; const k = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); assert(k > 0); s += k / 2; } return s; };
 
 // 키프레임
@@ -17,6 +17,24 @@ for (const u of [.1, .5, .9]) near(B.ease([1 / 3, 1 / 3, 2 / 3, 2 / 3], u), u);
 let d = doc([bone('a', null, { x: 10, rot: 90 }), bone('b', 'a', { x: 50 })]);
 let w = B.setupWorld(d);
 near(w.b[4], 10); near(w.b[5], 50);
+
+// 격자: 점을 정확히 지나고, 2차 곡면까지는 그대로 나오고, 네모 밖은 가장자리를 따라간다
+for (const [cols, rows] of [[2, 2], [3, 3], [5, 4], [2, 5]]) {
+  const l = { cols, rows, w: 100, h: 60, x: 0, y: 0, rot: 0 }, r = B.gridRest(l), f = (x, y) => [x * .1 + y * .2 + 3, 1 - y * .3 + (cols > 2 ? x * x * .001 : 0)], on = r.flatMap((x, i) => i % 2 ? [] : f(x, r[i + 1])), wild = r.map((_, i) => Math.sin(i * 7.3) * 9);
+  for (let x = -50; x <= 50; x += 7) for (let y = -30; y <= 30; y += 5) B.bend(l, on, x, y).forEach((v, i) => near(v, f(x, y)[i], 1e-9));
+  for (let i = 0; i < r.length; i += 2) B.bend(l, wild, r[i], r[i + 1]).forEach((v, k) => near(v, wild[i + k], 1e-9));
+  assert.deepEqual(B.bend(l, wild, 999, 0), B.bend(l, wild, 50, 0));
+}
+{ // 안쪽 격자가 먼저, 바깥 격자가 다음. 나눠 묶인 정점은 격자 아래 본의 몫만큼만 휜다. 돌고 커진 본에서도 격자 공간의 거리다
+  const q = doc([bone('root', null), bone('머리', 'root', { y: 50, rot: 90, sx: 2, sy: 2 }), bone('앞', '머리', { x: 10 })], { images: { 그림: { w: 20, h: 20 } }, slots: ['안', '밖', '나눔'].map(name => ({ name, bone: name === '밖' ? '머리' : '앞', att: '그림', color: [1, 1, 1, 1], blend: 'normal' })) });
+  for (const s of q.slots) q.skins.default[s.name] = { 그림: { image: '그림', x: 0, y: 0, rot: 0, sx: 1, sy: 1, ...G.gridMesh(1, 1, 20, 20) } };
+  q.skins.default.나눔.그림.weights = { 앞: [1, 1, .25, .25], root: [0, 0, .75, .75] };
+  const lat = (name, bone, o) => ({ name, bone, slots: [], x: 0, y: 0, rot: 0, w: 400, h: 400, cols: 2, rows: 2, points: Array(8).fill(0), ...o }), all = v => ({ points: [{ t: 0, v: Array(4).fill(v).flat() }] });
+  q.lattices = [lat('큰', '머리'), lat('작은', '앞', { rot: -90, slots: ['안', '나눔'] })]; q.anims.a = { lattices: { 큰: all([0, 3]), 작은: all([5, 0]) } }; B.validate(q);
+  const at = B.setupWorld(q), pose = B.samplePose(q, q.anims.a, 0), moved = n => { const s = q.slots.find(s => s.name === n), att = B.attachment(q, 'default', n, '그림'), a = B.worldVerts(q, at, at, s, att), b = B.worldVerts(q, at, at, s, att, pose); return [...b].map((v, i) => v - a[i]); };
+  const both = [10 - 6, 0]; moved('안').forEach((v, i) => near(v, both[i % 2])); moved('밖').forEach((v, i) => near(v, [-6, 0][i % 2])); moved('나눔').forEach((v, i) => near(v, i % 2 ? 0 : (10 - 6) * (i < 4 ? 1 : .25)));
+  const grid = B.gridVerts(q, at, q.lattices[1], pose); near(grid[0] - B.gridVerts(q, at, q.lattices[1], B.samplePose(q, null, 0))[0], 4);
+}
 
 // IK: 닿는 곳은 정확히 닿고, 좌우 반전에서도 닿는다
 for (const sx of [1, -1]) for (const bend of [1, -1]) for (const c of [0, 5]) {
@@ -46,6 +64,11 @@ const om = G.outlineMesh(alpha, W, H, 25), out = [];
 for (let i = 0; i < om.hull; i++) out.push([om.uvs[i * 2] * W, om.uvs[i * 2 + 1] * H]);
 for (let i = 0; i < alpha.length; i += 7) if (alpha[i]) assert(G.inPoly(out, i % W + .5, (i / W | 0) + .5), `빠진 픽셀 ${i % W},${i / W | 0}`);
 assert.deepEqual(G.traceOutline(new Uint8Array(100), 10, 10), [[0, 0], [10, 0], [10, 10], [0, 10]]);
+{ // 그림이 파일 끝에 딱 붙어 있어도(길고 울퉁불퉁한 구름) 성긴 메시가 끝을 자르지 않는다
+  const w = 1500, h = 175, a = new Uint8Array(w * h), o = [], bump = (x, c, r) => Math.max(0, 1 - ((x - c) / r) ** 2);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (y >= 87 - 40 * bump(x, 500, 300) && y <= 110 + 64.5 * bump(x, 750, 750)) a[y * w + x] = 255;
+  const m = G.outlineMesh(a, w, h, 110); for (let i = 0; i < m.hull; i++) o.push([m.uvs[i * 2] * w, m.uvs[i * 2 + 1] * h]);
+  for (let i = 0; i < a.length; i += 7) if (a[i]) assert(G.inPoly(o, i % w + .5, (i / w | 0) + .5), `빠진 픽셀 ${i % w},${i / w | 0}`); }
 
 // 가중치: 합이 1, 셋업 포즈에서 모양이 변하지 않고, 본을 돌리면 그 본 쪽만 움직인다
 d = doc([bone('a', null, { x: 5, rot: 30 }), bone('b', 'a', { x: 50, rot: -20 })], { images: { i: { w: 100, h: 20 } }, slots: [{ name: 's', bone: 'a', att: 'm', color: [1, 1, 1, 1], blend: 'normal' }] });
@@ -122,7 +145,26 @@ assert.equal(B.attachment(d, 'red', 's', null), null); B.validate(d);
 
 // 예전 파일: 열면 새 구조로 바뀐다
 d = B.validate({ version: 1, bones: [bone('a', null), bone('t', null)], slots: [], ik: [{ name: 'k', bones: ['a'], target: 't', bend: 1, mix: .5 }], skins: { default: {} }, anims: { x: { ik: { k: { mix: [{ t: 0, v: [1] }] } } } }, images: {} });
-assert.deepEqual([d.version, d.ik[0].mix, d.physics], [2, [.5], []]);
+assert.deepEqual([d.version, d.ik[0].mix, d.physics, d.params, d.corners], [3, [.5], [], [], []]);
+
+// 파라미터: 값만 든 동작이 모양을 옮겨 적은 동작과 똑같이 보이고, 동작과 코드가 정한 값이 자연스럽게 섞인다
+{
+  const k = (...l) => l.map(([t, ...v]) => ({ t, v })), q = doc([bone('a', null, { x: 5, rot: 30, sx: 2 }), bone('b', 'a')], { images: { i: { w: 10, h: 10 } } });
+  q.slots = [{ name: 's', bone: 'b', att: 'm', color: [1, 1, 1, 1], blend: 'normal' }, { name: 'u', bone: 'b', att: null, color: [1, 1, 1, 1], blend: 'normal' }];
+  q.skins.default.s = { m: { image: 'i', x: 0, y: 0, rot: 0, sx: 1, sy: 1, uvs: [0, 1, 1, 1, 1, 0], tris: [0, 1, 2], hull: 3 } };
+  q.anims.옆 = { bones: { a: { translate: k([0, -10, 0], [1, 0, 0], [2, 20, 4]), rotate: k([0, -9], [1, 0], [2, 9]), scale: k([0, .5, 1], [1, 1, 1], [2, 1.5, 1]) } }, deform: { s: { m: k([0, 3, 3, 3, 3, 3, 3], [1, 0, 0, 0, 0, 0, 0], [2, -6, 0, 0, 0, 0, 0]) } } };
+  q.anims.위 = { bones: { a: { translate: k([0, 0, 0], [1, 0, 8]) } } }; q.anims.비스듬 = { bones: { b: { rotate: k([0, 40]) } } };
+  q.anims.동작 = { params: { 옆: { value: k([0, 0], [1, 1]) }, 위: { value: k([0, 0], [1, 1]) } }, bones: { b: { rotate: k([0, 0], [1, 10]) } } };
+  q.params = [{ name: '옆', anim: '옆', min: -1, max: 1, value: [0] }, { name: '위', anim: '위', min: 0, max: 1, value: [0] }]; q.corners = [{ anim: '비스듬', at: { 옆: 1, 위: 1 } }]; B.validate(q);
+  const p = new B.Player(q), see = (t = 0) => { p.play('동작', 0, false); p.entry.t = t; p.update(0); return p.pose; };
+  assert.deepEqual([see().bones, p.pose.slots], [B.samplePose(q, null).bones, B.samplePose(q, null).slots]); p.pose.deform.s.forEach(v => near(v, 0)); // 원래 값에서는 원래 그림 그대로다
+  let o = see(.5).bones; near(o.a.x, 15); near(o.a.y, 2 + 4); near(o.a.rot, 34.5); near(o.a.sx, 2.5); near(o.b.rot, 5 + 40 * .25); near(p.pose.deform.s[0], -3); // 보정은 두 값의 곱만큼
+  p.set('옆', -1); o = see(.5).bones; near(o.a.x, -5); near(o.b.rot, 5); near(p.pose.deform.s[0], 3); p.set('옆', -1, .5); near(see(.5).bones.a.x, 5 - 10 * .25); p.set('옆', 9); near(see(.5).bones.a.x, 25); p.set('옆', null); near(see(.5).bones.a.x, 15);
+  p.play('동작', 0, false); p.entry.t = 1; p.play('위', 2); p.entry.t = 0; p.update(1); near(p.pose.params.옆.value[0], .5); near(p.pose.bones.a.x, 15); // 동작끼리 넘어가는 동안에도 값이 이어진다
+  q.slots[1].att = null; q.anims.옆.slots = { u: { att: [{ t: 0, v: 'x' }, { t: 1, v: null }] } }; p.tracks = []; p.play('동작', 0, false); const now = q.anims.동작.slots = { u: { att: [{ t: 0, v: '딴것' }] } }; assert.equal(see().slots.u.att, '딴것'); p.set('옆', -1); assert.equal(see().slots.u.att, 'x'); // 셋업과 같은 그림은 동작이 바꾼 그림을 되돌리지 않는다
+  assert(now); assert.throws(() => p.set('없음', 1), /없습니다/);
+  for (const bad of [{ params: [{ ...q.params[0], anim: '없음' }, q.params[1]] }, { params: [{ ...q.params[0], anim: '동작' }, q.params[1]] }, { params: [{ ...q.params[0], value: [3] }, q.params[1]] }, { params: [{ ...q.params[0], max: -1 }, q.params[1]] }, { corners: [{ anim: '비스듬', at: { 옆: 1 } }] }, { corners: [{ anim: '비스듬', at: { 옆: 0, 위: 1 } }] }]) assert.throws(() => B.validate({ ...q, ...bad }), /파라미터|보정/);
+}
 
 // 본 따라가기: 셋업에서는 그대로, 타깃이 돌면 붙어 다닌다. 부모가 따로 있어도 된다
 d = doc([bone('t', null, { x: 10 }), bone('o', null, { x: -30, rot: 40 }), bone('a', 'o', { x: 5, rot: 7 })], { transform: [{ name: 'f', bones: ['a'], target: 't', mix: [1, 1, 1] }] });
@@ -360,7 +402,8 @@ try {
   assert.throws(() => p.edit([{ op: 'setSlot', name: '몸', blend: 'add' }]), /없는 값/); for (const o of Object.values(OPS)) assert(o.help);
   assert.throws(() => p.edit([{ op: 'keys', anim: 'a', bone: 'root', slot: '몸', rotate: [[0, 0]] }]), /하나만/); p.edit([{ op: 'anim', name: 'a' }, { op: 'keys', anim: 'a', order: [[0, null], [.5, { slots: '몸', above: '눈' }]] }, { op: 'keys', anim: 'a', slot: '몸', color: [[0, 1, 1, 1, 1], [1, 1, 1, 1, 0]] }]);
   assert.deepEqual(p.doc.anims.a.draw.all.order.map(k => k.v), [['몸', '눈'], ['눈', '몸']]); p.edit([{ op: 'rename', type: 'slot', name: '누*'.replace('누', '눈'), to: '눈동자' }, { op: 'rename', type: 'slot', name: '눈동자', to: '눈' }]); assert.throws(() => p.edit([{ op: 'rename', type: 'slot', name: '*', to: 'x' }]), /하나씩/);
-  const seen = o => { const { im } = p.render({ slots: ['몸'], size: 32, ...o }); return im.rgba[(16 * im.w + 16) * 4 + 3]; }; assert.equal(seen({}), 255); near(seen({ anim: 'a', t: .5 }), 128, 3); p.edit([{ op: 'remove', type: 'anim', names: 'a' }]); // slots를 골라도 애니메이션대로 그린다
+  const seen = o => { const { im } = p.render({ slots: ['몸'], size: 32, ...o }); return im.rgba[(16 * im.w + 16) * 4 + 3]; }; assert.equal(seen({}), 255); near(seen({ anim: 'a', t: .5 }), 128, 3); p.edit([{ op: 'anim', name: 'b' }, { op: 'keys', anim: 'b', bone: 'root', translate: [[0, 500, 0], [1, 500, 0]] }]); { const q = p.posed({ layers: ['a', 'b'], t: .5 }); near(q.pose.slots.몸.color[3], .5); near(q.world.root[4] - p.posed({}).world.root[4], 500); } p.edit([{ op: 'remove', type: 'anim', names: ['a', 'b'] }]); // 겹친 레이어는 모두 살아 있다
+  // slots를 골라도 애니메이션대로 그린다
   p.edit([{ op: 'bone', name: '척추', from: [0, 10], to: [0, 25] }, { op: 'bone', name: '목', parent: '척추', from: [0, 25], to: [0, 40] }, { op: 'slotBone', slots: '몸', bone: '척추' }, { op: 'bind', slots: '몸', gap: 6 }, { op: 'keys', anim: '흔들', bone: '목', rotate: [[0, 0], [.5, 30], [1, 0]], curve: '부드럽게' }]);
   assert.deepEqual(Object.keys(p.doc.skins.default.몸.몸.weights).sort(), ['목', '척추'].sort());
   { // 가중치 붓: 가운데는 정한 값, 반지름 밖은 그대로, 합은 언제나 1
@@ -384,6 +427,54 @@ try {
     }
     fs.writeFileSync(at('g.psd'), Buffer.from(makePsd([one('밑', 0, 0, 10, [1, 2, 3]), one('점', 0, 0, 9, [9, 9, 9])]))); const e = new Project(); e.add([at('f.psd'), at('g.psd')]); assert.equal(e.doc.slots.length, 8); // 한꺼번에 넣어도 서로 덮지 않는다
   }
+  { // 모양 애니메이션을 값으로 따라가기: 어느 시간에나 '그 값의 모양'과 같다. 중간 모양을 지나가도, 커브가 있어도
+    const q = new Project(); q.add([at('a.psd')]); q.edit([{ op: 'keys', anim: '모양', bone: 'root', translate: [[0, 0, 0], [.3, 9, -4], [1, 2, 30]] }, { op: 'keys', anim: '모양', slot: '몸', att: [[0, '몸'], [.5, null]] }]);
+    for (const curve of ['선형', '부드럽게', '가속', '감속', '튕김', [.1, .7, .2, 1]]) {
+      const value = [[0, .1], [.4, .9], [.5, .9], [1.3, 0], [2, 1]]; q.edit([{ op: 'param', anim: '말', from: '모양', value, curve }]);
+      const c = Array.isArray(curve) ? curve : C.CURVES[curve], now = t => { const i = Math.min(3, value.findLastIndex(k => k[0] <= t)), [[t0, a], [t1, b]] = value.slice(i); return a + (b - a) * B.ease(c, (t - t0) / (t1 - t0)); };
+      for (let t = 0; t <= 2; t += .013) { const v = now(t); if (curve === '튕김' && (v > 1 || v < 0 || t < .5)) continue; B.sample(q.doc.anims.말.bones.root.translate, t).forEach((x, i) => assert(Math.abs(x - B.sample(q.doc.anims.모양.bones.root.translate, v)[i]) < .02, `${curve} ${t}초`)); if (Math.abs(v - .5) > .01) assert.equal(B.sample(q.doc.anims.말.slots.몸.att, t), v < .5 ? '몸' : null); }
+    }
+    for (const op of [{ from: '없음', value: [[0, 0]] }, { from: '모양', value: [[0, 0], [0, 1]] }, { from: '모양', anim: '모양', value: [[0, 0]] }, { from: '모양' }]) assert.throws(() => q.edit([{ op: 'param', anim: '말', ...op }]));
+  }
+  { // 파라미터로 정한 모양은 값의 키만 들어가고, 움직임은 모양을 옮겨 적은 것과 같다
+    const q = new Project(), value = [[0, .5], [.4, .9], [1.3, 0], [2, 1]], at0 = (n, t) => { const p = new B.Player(q.doc); p.play(n).t = t; p.update(0); return p.pose.bones.root; }; q.add([at('a.psd')]);
+    q.edit([{ op: 'keys', anim: '모양', bone: 'root', translate: [[0, -9, 4], [.5, 0, 0], [2, 2, 30]] }, { op: 'param', anim: '옮김', from: '모양', value, curve: '부드럽게' }, { op: 'addParam', anim: '모양', name: '옆' }, { op: 'param', anim: '값', from: '모양', value, curve: '부드럽게' }]);
+    const [p] = q.doc.params; near(p.min, -1 / 3); assert.deepEqual([p.max, p.value, Object.keys(q.doc.anims.값)], [1, [0], ['params']]); for (let t = 0; t <= 2; t += .05) { const a = at0('옮김', t), b = at0('값', t); near(a.x, b.x, .02); near(a.y, b.y, .1); }
+    q.edit([{ op: 'addParam', anim: '옮김', name: '위', min: 0, max: 10, value: 0 }, { op: 'keys', anim: '값', param: '위', value: [[0, 0], [1, 5]] }, { op: 'corner', at: { 옆: 1, 위: 10 } }, { op: 'rename', type: 'param', name: '옆', to: '고개' }, { op: 'rename', type: 'anim', name: '모양', to: '고개 모양' }]);
+    assert.deepEqual([q.doc.params[0].anim, Object.keys(q.doc.anims.값.params).sort(), q.doc.corners], ['고개 모양', ['고개', '위'], [{ anim: '옆+위 보정', at: { 고개: 1, 위: 10 } }]]); assert.match(q.info(), /파라미터 '위': 0부터 10까지/);
+    assert.equal(q.posed({ params: { 위: 5 } }).pose.params.위.value[0], 5); assert.throws(() => q.posed({ params: { 없음: 1 } }), /파라미터 '없음'/);
+    assert.throws(() => q.edit([{ op: 'keys', anim: '값', param: '위', value: [[0, 11]] }]), /0부터 10까지/); assert.throws(() => q.edit([{ op: 'remove', type: 'anim', name: '고개 모양' }]), /파라미터를 먼저/); assert.throws(() => q.edit([{ op: 'addParam', anim: '값' }]), /다른 파라미터/);
+    q.save(at('값가.bones.json')); const [j] = Project.join([at('값가.bones.json'), at('값가.bones.json')]); assert.deepEqual(j.doc.params.map(p => [p.name, p.anim]).slice(0, 3), [['값가 고개', '값가 고개 모양'], ['값가 위', '값가 옮김'], [j.doc.params[2].name, j.doc.params[2].anim]]); assert.equal(new Set(j.doc.params.map(p => p.anim)).size, 4); assert.equal(j.doc.corners.length, 2); assert(j.doc.anims.값);
+    q.edit([{ op: 'remove', type: 'param', name: '위' }]); assert.deepEqual([q.doc.corners, Object.keys(q.doc.anims.값.params), q.doc.anims['옆+위 보정']], [[], ['고개'], undefined]);
+  }
+  { // 격자: 만들고, 밀고, 점의 수를 바꾸고, 본을 따로 옮기고, 이름을 바꾸고, 합치고, 지워도 휜 그림이 그대로다
+    const q = new Project(); q.add([at('a.psd')]); q.edit([{ op: 'grid', slots: '몸', cols: 6, rows: 6 }, { op: 'lattice', bone: 'root', name: '휨' }, { op: 'lattice', bone: '얼굴', cols: 3, rows: 4 }, { op: 'deform', anim: '대기', lattice: '휨', t: .5, at: [0, 20], r: 30, move: [4, 2] }, { op: 'deform', anim: '대기', lattice: '얼굴 격자', t: 0, at: [0, 20], r: 60, scale: 1.2, rotate: 8 }]);
+    const art = () => { const f = q.posed({ anim: '대기', t: .5 }); return q.doc.slots.flatMap(s => [...B.worldVerts(q.doc, f.setup, f.world, s, B.attachment(q.doc, 'default', s.name, s.att), f.pose)]); }, was = art(), same = e => art().forEach((v, i) => near(v, was[i], e)), l = n => q.doc.lattices.find(l => l.name === n);
+    const flat = B.worldVerts(q.doc, B.setupWorld(q.doc), B.setupWorld(q.doc), q.doc.slots[0], B.attachment(q.doc, 'default', '몸', '몸')); assert(flat.some((v, i) => Math.abs(v - was[i]) > 2)); assert(q.doc.skins.default.눈.눈.uvs); assert.match(q.info(), /격자 '얼굴 격자' @얼굴: .*점 3×4/);
+    q.edit([{ op: 'setLattice', name: '휨', cols: 9, rows: 9 }]); same(.25); assert.equal(l('휨').points.length, 162); q.edit([{ op: 'setLattice', name: '휨', cols: 5, rows: 5 }]); same(.25);
+    was.splice(0, Infinity, ...art()); q.edit([{ op: 'moveBone', name: '얼굴', from: [3, 9], to: [20, 30] }]); same(1e-3);
+    q.edit([{ op: 'setLattice', name: '얼굴 격자', slots: '눈' }, { op: 'rename', type: 'slot', name: '눈', to: '눈동자' }, { op: 'rename', type: 'bone', name: '얼굴', to: '머리' }, { op: 'rename', type: 'lattice', name: '얼굴 격자', to: '머리 휨' }]); same(1e-3); assert.deepEqual([l('머리 휨').bone, l('머리 휨').slots], ['머리', ['눈동자']]);
+    for (const [op, why] of [[{ op: 'lattice', bone: 'root', cols: 1 }, /2개부터/], [{ op: 'lattice', bone: 'root', cols: 4, box: [0, 0, 0, 1] }, /box/], [{ op: 'setLattice', name: '휨', w: 0 }, /0보다/], [{ op: 'keys', anim: '대기', lattice: '휨', points: [[0, 1, 2]] }, /숫자 50개/], [{ op: 'deform', anim: '대기', lattice: '휨', slots: '몸', t: 0, at: [0, 0], r: 1 }, /함께/]]) assert.throws(() => q.edit([op]), why);
+    q.save(at('휨.bones.json')); const [j] = Project.join([at('휨.bones.json'), at('휨.bones.json')]); assert.deepEqual(j.doc.lattices.map(l => [l.name, l.bone, l.slots[0]]).slice(0, 2), [['휨 휨', '휨 root', undefined], ['휨 머리 휨', '휨 머리', '휨 눈동자']]); assert.equal(Object.keys(j.doc.anims.대기.lattices).length, 4);
+    q.edit([{ op: 'remove', type: 'slot', name: '눈동자' }]); assert.deepEqual([q.doc.lattices.map(l => l.name), Object.keys(q.doc.anims.대기.lattices)], [['휨'], ['휨']]); q.edit([{ op: 'remove', type: 'lattice', name: '휨' }]); assert.deepEqual(q.doc.lattices, []);
+  }
+  { // 따로 만든 배경과 캐릭터 둘을 합쳐도 저마다 혼자일 때와 똑같이 움직인다
+    const make = (file, dur, ...ops) => { const q = new Project(); q.add([at('a.psd')]); q.edit([{ op: 'keys', anim: '대기', bone: '얼굴', rotate: [[0, 0], [dur / 4, 20], [dur, 0]], translate: [[dur / 2, 3, 1]], curve: '부드럽게' }, { op: 'keys', anim: '대기', event: '발', fire: [[dur / 2, '쿵']] }, ...ops]); q.save(at(file)); return q; };
+    const solo = { 방: make('방.bones.json', 4, { op: 'clip', slot: '몸' }, { op: 'place', image: '눈', bone: 'root' }), 미쿠: make('미쿠-parts.bones.json', 2, { op: 'bind', slots: '몸', bones: ['root', '얼굴'] }, { op: 'setBone', name: '얼굴', len: 20 }, { op: 'physics', bone: '얼굴' }, { op: 'keys', anim: '대기', order: [[0, { slots: '눈', below: '몸' }], [1, null]] }), 루카: make('루카.bones.json', 3, { op: 'keys', anim: '인사', bone: 'root', rotate: [[0, 0], [1, 9]] }) };
+    let r = cli('join', at('장면.bones.json'), at('방.bones.json'), at('미쿠-parts.bones.json'), at('루카.bones.json')); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /미쿠은\(는\) 2초라 2번/); assert.match(r.stdout, /루카은\(는\) 3초에 끝나고/);
+    const all = Project.open(at('장면.bones.json')), d = all.doc, A = d.anims.대기;
+    assert.deepEqual([Object.keys(d.anims), d.bones.map(b => b.name).slice(0, 4), d.physics.map(k => k.bones[0])], [['대기', '인사'], ['방 root', '방 얼굴', '미쿠 root', '미쿠 얼굴'], ['미쿠 얼굴']]);
+    for (const t of [0, .4, 1.1, 1.9, 2, 2.4, 3.1, 3.9]) for (const [tag, q] of Object.entries(solo)) {
+      const T = tag === '미쿠' ? t % 2 : t, a = B.samplePose(d, A, t), b = B.samplePose(q.doc, q.doc.anims.대기, T); for (const k of ['x', 'y', 'rot']) near(a.bones[`${tag} 얼굴`][k], b.bones.얼굴[k], 1e-3);
+      const own = a.order.filter(n => n.startsWith(`${tag} `)); assert.deepEqual(own, (b.order || q.doc.slots.map(s => s.name)).map(n => `${tag} ${n}`)); assert.equal(a.order.indexOf(own[0]), Object.keys(solo).slice(0, Object.keys(solo).indexOf(tag)).reduce((n, k) => n + solo[k].doc.slots.length, 0));
+    }
+    assert.deepEqual([A.events['방 발'].fire, A.events['미쿠 발'].fire].map(l => l.map(k => k.t)), [[2], [1, 3]]);
+    const ends = Object.values(d.skins.default).flatMap(Object.values).filter(a => a.clip).map(a => a.end); assert(ends.length === 1 && ends[0].startsWith('방 ')); // 끝을 안 정한 클리핑은 제 프로젝트 안에서 끝난다
+    const look = q => q.render({ anim: '대기', t: 0, box: [-60, -20, 60, 80], size: 120 }).im.rgba, want = new Float64Array(120 * 100 * 4), got = look(all); // 그림도 하나씩 그려 포갠 것과 같다
+    for (const q of Object.values(solo)) { const im = look(q); for (let i = 0; i < im.length; i += 4) { const a = im[i + 3] / 255; for (let k = 0; k < 3; k++) want[i + k] = im[i + k] * a + want[i + k] * (1 - a); want[i + 3] = a * 255 + want[i + 3] * (1 - a); } }
+    let off = 0; for (let i = 0; i < got.length; i += 4) for (let k = 0; k < 4; k++) off = Math.max(off, Math.abs((k < 3 ? got[i + k] * got[i + 3] / 255 : got[i + 3]) - want[i + k])); assert(off < 4, `합친 그림이 ${off} 다르다`);
+    r = cli('join', at('방.bones.json'), at('방.bones.json'), at('루카.bones.json'), '--overwrite'); assert.equal(r.status, 1); assert.match(r.stderr, /다른 이름으로/); r = cli('join', at('장면.bones.json'), at('방.bones.json'), at('루카.bones.json')); assert.match(r.stderr, /이미 있는/); assert.throws(() => Project.join([at('방.bones.json')]), /두 개 이상/);
+  }
   { // 이벤트의 키를 다 지운 애니메이션도 재생된다
     const q = new Project(); q.add([at('a.psd')]); q.edit([{ op: 'keys', anim: 'a', event: '발', fire: [[0, 'x']] }, { op: 'keys', anim: 'a', event: '발', fire: [] }]); assert.deepEqual(q.doc.anims.a.events, {});
     q.doc.anims.a.events = { 발: {} }; const p = new B.Player(q.doc); p.onevent = () => {}; p.play('a'); p.update(.1);
@@ -395,11 +486,22 @@ try {
   for (const out of ['t.png', 'm.gif', 'm.png', 'm.zip']) { r = cli(out === 't.png' ? 'render' : 'movie', at('p.bones.json'), at(out), '--anim', '흔들', '--size', '64'); assert.equal(r.status, 0, r.stderr); assert(fs.statSync(at(out)).size > 100); }
   const shot = decodePng(fs.readFileSync(at('t.png'))); let green = 0; for (let i = 0; i < shot.rgba.length; i += 4) green += shot.rgba[i + 3] > 200 && shot.rgba[i + 1] > 200 && shot.rgba[i] < 60; assert(green > 500, `초록 ${green}`);
   r = cli('movie', at('p.bones.json'), at('m.gif'), '--anim', '흔들'); assert.equal(r.status, 1); assert.match(r.stderr, /이미 있는/);
+  if (!spawnSync('ffmpeg', ['-version']).error) { // 홀수 크기의 mp4: 늘린 줄이 검게 나오지 않는다
+    r = cli('movie', at('p.bones.json'), at('홀수.mp4'), '--anim', '흔들', '--size', '63', '--box=0,0,63,63', '--background', '#c8ccd4'); assert.equal(r.status, 0, r.stderr);
+    const px = spawnSync('ffmpeg', ['-v', 'error', '-i', at('홀수.mp4'), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']).stdout; assert.equal(px.length, 64 * 64); assert(px[63] > 150 && px[64 * 63] > 150, '끝줄이 검다'); }
   r = cli('export', at('p.bones.json'), at('game')); assert.equal(r.status, 0, r.stderr); const out = fs.readdirSync(at('game')); assert(out.some(f => f.endsWith('.json')) && out.some(f => f.endsWith('.png')));
   const game = JSON.parse(fs.readFileSync(at('game/' + out.find(f => f.endsWith('.json'))))); assert.equal(Object.keys(new B.Player(game).world ?? B.setupWorld(game)).length || game.bones.length, 4); assert(!JSON.stringify(game.bones).includes('folder'));
+  // 뷰어: 화면이 부르는 파일이 다 오고, 프로젝트를 읽는다. 없는 파일을 새로 만들지 않는다
+  r = cli('view', at('없음.bones.json')); assert.equal(r.status, 1); assert(!fs.existsSync(at('없음.bones.json')));
+  const viewer = JSON.parse(execFileSync(process.execPath, ['-e', `const { serve } = require(process.argv[1]); (async () => { const { url } = await serve(process.argv[2], { browser: false, page: 'viewer.html' }); const html = await (await fetch(url)).text(), out = []; for (const f of ['project', ...[...html.matchAll(/script src="([^"]+)"/g)].map(m => m[1])]) out.push([f, (await fetch(new URL(f, url))).status]); console.log(JSON.stringify({ url, out })); process.exit(); })()`, path.join(__dirname, 'serve.js'), at('p.bones.json')], { encoding: 'utf8' }));
+  assert.match(viewer.url, /viewer\.html#project$/); assert(viewer.out.length >= 4 && viewer.out.every(([, code]) => code === 200), JSON.stringify(viewer.out));
   // MCP
   const ask = [{ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { method: 'notifications/initialized' }, { id: 2, method: 'tools/list' }, { id: 3, method: 'tools/call', params: { name: 'project_info', arguments: { file: at('p.bones.json') } } }, { id: 4, method: 'tools/call', params: { name: 'render_image', arguments: { file: at('p.bones.json'), size: 64 } } }, { id: 5, method: 'tools/call', params: { name: 'edit_project', arguments: { file: 'x.json', ops: [] } } }];
   const said = execFileSync(process.execPath, [path.join(__dirname, 'cli.js'), 'mcp'], { input: ask.map(a => JSON.stringify({ jsonrpc: '2.0', ...a })).join('\n') + '\n', encoding: 'utf8' }).trim().split('\n').map(l => JSON.parse(l)), by = id => said.find(s => s.id === id);
   assert.equal(said.length, 5); assert(by(2).result.tools.length >= 7); assert.match(by(3).result.content[0].text, /척추/); assert(by(4).result.content.some(c => c.type === 'image')); assert(by(5).result.isError);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+{ // 영상의 틀: 처음에 숨어 있다가 나타나는 그림(입 안)이 있어도 움직임이 닿는 곳을 다 담는다
+  const { Project } = require('./project.js'), { frameBox } = require('./core.js'), q = new Project(), pic = { image: 'i', x: 0, y: 0, rot: 0, sx: 1, sy: 1 }, slot = (name, b, a) => ({ name, bone: b, att: 'i', color: [1, 1, 1, a] });
+  const d = doc([bone('가', null), bone('나', null)], { slots: [slot('몸', '가', 1), slot('입', '나', 0)], images: { i: { w: 10, h: 10 } }, skins: { default: { 몸: { i: pic }, 입: { i: pic } } } }); q.doc = d; q.srcs = { i: 'data:image/png;base64,' };
+  q.edit([{ op: 'keys', anim: 'a', bone: '가', translate: [[0, 0, 0], [1, 50, 0]] }, { op: 'keys', anim: 'a', slot: '입', color: [[0, 1, 1, 1, 0], [.5, 1, 1, 1, 1], [1, 1, 1, 1, 1]] }]); const [x0, , x1] = frameBox(q.doc, { anim: 'a' }); assert(x0 === -5 && x1 > 50, `틀 ${x0} ${x1}`); }
 console.log('전부 통과');

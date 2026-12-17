@@ -86,13 +86,14 @@ function triangulate(pts, hull) {
   return T.filter(([a, b, c]) => area(a, b, c) > EPS).flat();
 }
 
-function simplify(pts, tol) {
+// pin(점)이 참인 점은 선에서 조금만 벗어나도 남긴다
+function simplify(pts, tol, pin = () => false) {
   const rdp = p => {
     if (p.length < 3) return p;
     const [a, b] = [p[0], p[p.length - 1]];
     let m = 0, k = 0;
     for (let i = 1; i < p.length - 1; i++) {
-      const d = distSeg(p[i][0], p[i][1], a[0], a[1], b[0], b[1]);
+      const d = distSeg(p[i][0], p[i][1], a[0], a[1], b[0], b[1]) * (pin(p[i]) ? 1e3 : 1);
       if (d > m) { m = d; k = i; }
     }
     return m <= tol ? [a, b] : [...rdp(p.slice(0, k + 1)).slice(0, -1), ...rdp(p.slice(k))];
@@ -149,7 +150,7 @@ function traceOutline(alpha, w, h) {
     const opts = out.get(y * (W + 1) + x);
     d = opts.find(o => o[0] === -d[1] && o[1] === d[0]) || opts.find(o => o[0] === d[0] && o[1] === d[1]) || opts[0];
   } while (x !== sx || y !== sy);
-  const poly = simplify(loop, g * 1.5);
+  const poly = simplify(loop, g * 1.5, ([a, b]) => !a || !b || a === w || b === h); // 그림 끝에는 넓힐 자리가 없었으니, 거기서 선을 줄이면 그림이 잘린다
   return poly.length > 2 ? poly : rect;
 }
 
@@ -203,10 +204,11 @@ function neighbors(tris, n) {
 // place: 그림 가운데가 0인 픽셀 좌표(y는 위쪽) → 본과 같은 공간, bones: [{name, a: [x,y], b: [x,y]}]
 // also: 정점마다 x, y가 있는 다른 배열들(변형 키). 정점이 늘면 같이 늘린다.
 // shortcut: 본까지의 직선 거리만 본다. 서로 가까운 다른 부위에 값이 번지면 브러시로 고친다.
+// cap: 정점이 이만큼 되면 더 나누지 않는다. 많이 휘는 변부터 나누므로 모자라면 덜 휘는 곳이 성겨진다.
 const BEND = .1; // 한 변에서 가중치가 이보다 많이 바뀌면 나눈다. 관절이 90도 꺾여도 변 하나는 9도쯤만 꺾인다
 // 원 안을 고르게 채우는 점들
 const DISK = Array.from({ length: 240 }, (_, i) => { const r = Math.sqrt((i + .5) / 240), a = i * 2.399963; return [r * Math.cos(a), r * Math.sin(a)]; });
-function bind(geo, { w, h }, place, bones, also = []) {
+function bind(geo, { w, h }, place, bones, also = [], cap = 800) {
   const at = (u, v) => place((u - .5) * w, (.5 - v) * h);
   const far = (x, y, b) => distSeg(x, y, b.a[0], b.a[1], b.b[0], b.b[1]);
   // 팔다리 굵기. 메시 안을 고르게 찍어서 재므로 정점이 많든 적든 같은 값이 나온다.
@@ -248,8 +250,7 @@ function bind(geo, { w, h }, place, bones, also = []) {
     geo.hull = ring.length; geo.tris = triangulate(points(), geo.hull);
     T = triples(geo.tris); ring = ring.map((_, i) => i); whole = true;
   };
-  // shortcut: 정점이 800개를 넘으면 더 나누지 않는다. 본이 20개쯤 되는 큰 메시에서 각이 보이면 올린다.
-  for (let round = 0; round < 60 && geo.uvs.length < 1600; round++) {
+  for (let round = 0; round < 60 && geo.uvs.length < 2 * cap; round++) {
     const n = geo.uvs.length / 2, edges = new Map();
     T.forEach((t, ti) => t.forEach((i, e) => {
       const j = t[(e + 1) % 3], key = Math.min(i, j) * n + Math.max(i, j);
@@ -260,7 +261,7 @@ function bind(geo, { w, h }, place, bones, also = []) {
     for (const e of list) { const [a, m, b] = [weigh(...uv(e.i)), weigh(...mid(geo.uvs, e.i, e.j)), weigh(...uv(e.j))]; e.turn = Math.max(...m.map((v, k) => Math.max(Math.abs(v - a[k]), Math.abs(v - b[k])))); }
     // 많이 바뀌는 변부터 나누고, 나눈 삼각형은 다음 바퀴까지 둔다. 이웃한 변을 한꺼번에 나누면 정점이 필요 이상으로 늘어난다.
     const done = new Set(), bent = list.filter(e => e.turn > BEND / 2).sort((a, b) => b.turn - a.turn)
-      .filter(e => !e.tris.some(t => done.has(t)) && e.tris.forEach(t => done.add(t)) === undefined).slice(0, 800 - n);
+      .filter(e => !e.tris.some(t => done.has(t)) && e.tris.forEach(t => done.add(t)) === undefined).slice(0, cap - n);
     if (!bent.length) { if (whole) break; settle(); continue; }
     for (const { i, j, tris } of bent) {
       const m = geo.uvs.length / 2;

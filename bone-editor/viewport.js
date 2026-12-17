@@ -21,14 +21,14 @@ new ResizeObserver(() => { // 타임라인이 열려 화면이 낮아지면 그�
   redraw();
 }).observe(stage);
 
-// 지금 화면에 보이는 포즈
+// 지금 화면에 보이는 포즈. raw는 파라미터의 모양을 더하기 전이라, 키로 넣을 값은 여기서 잰다
 function now() {
-  const pose = S.player ? S.player.pose : samplePose(S.doc, anim(), S.t);
-  return { pose, world: S.player ? S.player.world : solve(S.doc, pose, { skin: S.skin }).world, setup: setupWorld(S.doc) };
+  const pose = S.player ? S.player.pose : posed(S.t), raw = S.player ? pose : samplePose(S.doc, anim(), S.t);
+  return { pose, raw, world: S.player ? S.player.world : solve(S.doc, pose, { skin: S.skin }).world, setup: setupWorld(S.doc) };
 }
 // 편집 중에 숨긴 슬롯은 투명한 것으로 친다
 const seen = pose => S.hide.size ? { ...pose, slots: Object.fromEntries(Object.entries(pose.slots).map(([n, s]) => [n, S.hide.has(n) ? { ...s, color: [1, 1, 1, 0] } : s])) } : pose;
-const vertsOf = (f, c) => worldVerts(S.doc, f.setup, f.world, c.slot, c.att, f.pose.deform[c.slot.name]);
+const vertsOf = (f, c) => worldVerts(S.doc, f.setup, f.world, c.slot, c.att, f.pose);
 const tipOf = (f, b) => apply(f.world[b.name], b.len, 0);
 
 // ── 그리기 ──
@@ -53,7 +53,9 @@ function draw() {
   if (c && (S.tool === 'mesh' || S.tool === 'weight')) drawMesh(f, c);
   else if (c) outline(vertsOf(f, c), c.att);
   for (const n of S.more) { const o = curAtt(f, n); if (o) outline(vertsOf(f, o), o.att); }
-  if (S.tool === 'mesh' && c?.att.uvs && S.soft && mouse) { cx.strokeStyle = 'rgba(20,24,29,.5)'; cx.lineWidth = 1; cx.beginPath(); cx.arc(...mouse, S.soft, 0, 7); cx.stroke(); }
+  const l = S.sel?.type === 'lattice' && con('lattices', S.sel.name);
+  if (l) drawLattice(f, l);
+  if (S.tool === 'mesh' && (c?.att.uvs || l && anim()) && S.soft && mouse) { cx.strokeStyle = 'rgba(20,24,29,.5)'; cx.lineWidth = 1; cx.beginPath(); cx.arc(...mouse, S.soft, 0, 7); cx.stroke(); }
   if (drag?.box) { const [a, b] = drag.box; cx.strokeStyle = ink(); cx.setLineDash([4, 3]); cx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); cx.setLineDash([]); }
   if (S.tool === 'weight' && c?.att.weights && mouse) { cx.strokeStyle = '#14181d'; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(...mouse, S.brush.r, 0, 7); cx.stroke(); }
 }
@@ -64,7 +66,7 @@ function drawGhosts(cam) {
   for (const n of [-2, 2, -1, 1]) {
     const t = S.t + n * S.ghost / FPS;
     if (t < -1e-6 || t > end + 1e-6) continue;
-    const pose = samplePose(S.doc, anim(), t);
+    const pose = posed(t);
     R.begin(cam);
     R.drawSkeleton(S.doc, setupWorld(S.doc), solve(S.doc, pose, { skin: S.skin }).world, seen(pose), S.skin);
     const c = drawGhosts.c ||= document.createElement('canvas'), x = c.getContext('2d');
@@ -91,7 +93,7 @@ function drawShapes(f) {
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att);
     if (!att || att.image || S.hide.has(s.name)) continue;
     if (!att.path) cx.setLineDash(att.clip ? [6, 4] : [2, 3]);
-    outline(worldVerts(S.doc, f.setup, f.world, s, att, f.pose.deform[s.name]), att, 1);
+    outline(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att, 1);
     cx.setLineDash([]);
   }
 }
@@ -132,6 +134,18 @@ function drawMesh(f, c) {
     cx.fillStyle = w ? `rgb(${heat(w[i]).map(v => v * 255)})` : S.verts.has(i) ? ink() : '#fff'; cx.strokeStyle = '#14181d'; cx.lineWidth = 1.2; cx.fill(); cx.stroke();
   }
 }
+// 휜 격자. 셋업에서는 네모의 자리와 크기를, 애니메이션에서는 점을 끌어 고친다
+function drawLattice(f, l) {
+  const line = (...ends) => { const p = []; for (let i = 0; i <= 40; i++) p.push(...[0, 1].map(k => ends[0][k] + (ends[1][k] - ends[0][k]) * i / 40)); return p; }, X = l.w / 2, Y = l.h / 2;
+  const lines = [...Array(l.cols).keys()].map(i => i / (l.cols - 1) * l.w - X).map(x => line([x, -Y], [x, Y])).concat([...Array(l.rows).keys()].map(i => i / (l.rows - 1) * l.h - Y).map(y => line([-X, y], [X, y])));
+  for (const [color, width] of [['rgba(255,255,255,.75)', 3.5], [ink(), 1.4]]) { // 어두운 그림 위에서도 보이게 흰 선을 깐다
+    cx.strokeStyle = color; cx.lineWidth = width; cx.beginPath();
+    for (const spots of lines) { const v = gridVerts(S.doc, f.world, l, f.pose, spots); for (let i = 0; i < v.length; i += 2) cx[i ? 'lineTo' : 'moveTo'](...toScreen([v[i], v[i + 1]])); }
+    cx.stroke();
+  }
+  const v = gridVerts(S.doc, f.world, l, f.pose);
+  for (let i = 0; i < v.length / 2; i++) { cx.beginPath(); cx.arc(...toScreen([v[i * 2], v[i * 2 + 1]]), 5, 0, 7); cx.fillStyle = S.verts.has(i) ? ink() : '#fff'; cx.strokeStyle = '#14181d'; cx.lineWidth = 1.2; cx.fill(); cx.stroke(); }
+}
 function fit() {
   const f = now(), pts = S.doc.bones.flatMap(b => [[f.world[b.name][4], f.world[b.name][5]], tipOf(f, b)]);
   for (const s of S.doc.slots) {
@@ -169,7 +183,7 @@ function pickSlot(wp, f) {
   let clip = null;
   for (const s of order) {
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att);
-    if (att?.clip) clip = { end: att.end, out: !locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose.deform[s.name]), att.tris, wp) };
+    if (att?.clip) clip = { end: att.end, out: !locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris, wp) };
     else if (clip?.out) cut.add(s);
     if (clip?.end === s.name) clip = null;
   }
@@ -177,7 +191,7 @@ function pickSlot(wp, f) {
     if (cut.has(s)) continue;
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att), im = att && cache[att.image];
     if (!im || f.pose.slots[s.name].color[3] <= 0 || S.hide.has(s.name)) continue;
-    const hit = locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose.deform[s.name]), att.tris || Bone2D.QUAD.tris, wp);
+    const hit = locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris || Bone2D.QUAD.tris, wp);
     if (!hit) continue;
     const uv = att.uvs || Bone2D.QUAD.uvs, at = k => hit.reduce((n, [i, w]) => n + uv[i * 2 + k] * w, 0);
     const x = clamp(at(0) * im.w | 0, 0, im.w - 1), y = clamp(at(1) * im.h | 0, 0, im.h - 1);
@@ -210,7 +224,7 @@ function grab(f) {
   else if (type !== 'bone') return null;
   const b = bone(name), parent = b.parent ? f.world[b.parent] : IDENT;
   if (S.mode === 'setup') return { bone: b, start: { ...b }, parent, write: (p, v) => S.alone ? E.alone(name, b => Object.assign(b, v)) : Object.assign(b, v) };
-  const start = { ...f.pose.bones[name] };
+  const start = { ...f.raw.bones[name] };
   return { bone: b, start, parent, write: (p, v) => keyBone(b, p, { ...start, ...v }) };
 }
 // 고른 슬롯들을 한꺼번에 끈다
@@ -284,11 +298,9 @@ function setUv(c, v, p) {
   const { w, h } = sizeOf(S.doc, c.att), l = apply(inv(mat(c.att)), ...p), uv = [l[0] / w + .5, .5 - l[1] / h];
   for (const k of [0, 1]) c.geo.uvs[v * 2 + k] = c.att.image ? clamp(uv[k], 0, 1) : uv[k];
 }
-function meshTool(wp, sp, e) {
-  const f = now(), c = meshSlot(wp, f);
-  if (!c) return null;
-  if (!c.att.uvs) { toast('속성에서 메시로 바꾸면 정점을 움직일 수 있습니다'); return null; }
-  const xy = vertsOf(f, c), i = nearestVertex(xy, sp);
+// 점을 골라 끈다. 메시의 정점과 격자의 점이 같이 쓴다. begin은 끌기 시작할 때 불러서, 점들이 움직인 거리 [번호, [dx, dy], 처음 자리]를 받아 적을 함수를 돌려준다
+function dragPoints(xy, wp, sp, e, begin) {
+  const i = nearestVertex(xy, sp);
   if (i < 0) {
     const keep = e.shiftKey ? [...S.verts] : [];
     const box = [sp, sp];
@@ -305,12 +317,11 @@ function meshTool(wp, sp, e) {
   }
   if (e.shiftKey && S.verts.has(i)) { S.verts.delete(i); return null; }
   if (!S.verts.has(i)) { if (!e.shiftKey) S.verts.clear(); S.verts.add(i); }
-  const at = skinner(f.setup, f.world, c.slot, c.att);
   const P = v => [xy[v * 2], xy[v * 2 + 1]], own = [...S.verts], mid = [0, 1].map(k => own.reduce((s, v) => s + P(v)[k], 0) / own.length), r = S.soft / S.view.z;
   const ids = [];
-  for (let v = 0; v < xy.length / 2; v++) { // 고른 정점에서 반경 안에 있는 정점은 가까울수록 많이 따라온다
+  for (let v = 0; v < xy.length / 2; v++) { // 고른 점에서 반경 안에 있는 점은 가까울수록 많이 따라온다
     const d = S.verts.has(v) ? 0 : r ? Math.min(...own.map(o => dist(P(o), P(v)))) / r : 1;
-    if (d < 1) ids.push({ v, M: inv(at(v)), from: P(v), k: (1 - d * d) ** 2 });
+    if (d < 1) ids.push({ v, from: P(v), k: (1 - d * d) ** 2 });
   }
   const turn = own.length > 1 && (e.ctrlKey || e.metaKey), grow = own.length > 1 && e.altKey; // Ctrl: 고른 점들의 가운데를 축으로 돌리기, Alt: 키우고 줄이기
   const to = (q, p) => {
@@ -319,16 +330,47 @@ function meshTool(wp, sp, e) {
     if (turn) { const t = Math.atan2(b[1], b[0]) - Math.atan2(a[1], a[0]), [c, s] = [Math.cos(t), Math.sin(t)]; return [o[0] * c - o[1] * s - o[0], o[0] * s + o[1] * c - o[1]]; }
     return [q[0] - wp[0], q[1] - wp[1]];
   };
-  const bind = bindVerts(S.doc, c.att), zero = bind.map(() => 0), old = f.pose.deform[c.slot.name];
-  const d = old?.length === bind.length ? [...old] : [...zero];
-  return {
-    move(q) {
-      for (const { v, M, from, k } of ids) {
-        const m = to(q, from), p = apply(M, from[0] + m[0] * k, from[1] + m[1] * k);
-        if (S.mode === 'setup') setUv(c, v, p);
-        else { d[v * 2] = p[0] - bind[v * 2]; d[v * 2 + 1] = p[1] - bind[v * 2 + 1]; }
+  const put = begin();
+  return put && { move(q) { put(ids.map(({ v, from, k }) => [v, to(q, from).map(n => n * k), from])); } };
+}
+// 움직인 거리만 m의 공간으로 바꾼다
+const along = (m, [x, y]) => [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
+function meshTool(wp, sp, e) {
+  if (S.sel?.type === 'lattice') return latticeTool(wp, sp, e);
+  const f = now(), c = meshSlot(wp, f);
+  if (!c) return null;
+  if (!c.att.uvs) { toast('속성에서 메시로 바꾸면 정점을 움직일 수 있습니다'); return null; }
+  const xy = vertsOf(f, c), n = c.slot.name;
+  return dragPoints(xy, wp, sp, e, () => {
+    if (f.raw.slots[n].att !== c.name) { toast('파라미터가 바꿔 끼운 그림입니다. 그 파라미터의 모양 애니메이션에서 고쳐 주세요'); return null; }
+    const bind = bindVerts(S.doc, c.att), zero = bind.map(() => 0), own = g => g.deform[n]?.length === bind.length ? g.deform[n] : zero, d = [...own(f.raw)], start = [...d];
+    // 정점마다 한 칸씩 밀어 보아 본과 격자를 지난 뒤 얼마나 움직이는지 잰다
+    const [X, Y] = [0, 1].map(k => worldVerts(S.doc, f.setup, f.world, c.slot, c.att, { ...f.pose, deform: { ...f.pose.deform, [n]: own(f.pose).map((v, i) => v + (i % 2 === k)) } }).map((v, i) => v - xy[i]));
+    return moved => {
+      for (const [v, m] of moved) {
+        const [x, y] = [v * 2, v * 2 + 1], L = along(inv([X[x], X[y], Y[x], Y[y], 0, 0]), m);
+        if (S.mode === 'setup') setUv(c, v, [bind[x] + L[0], bind[y] + L[1]]); else { d[x] = start[x] + L[0]; d[y] = start[y] + L[1]; }
       }
-      if (S.mode === 'setup') retriangulate(c.geo); else putKey('deform', c.slot.name, c.name, [...d], zero);
+      if (S.mode === 'setup') retriangulate(c.geo); else putKey('deform', n, c.name, [...d], zero);
+    };
+  });
+}
+// 애니메이션에서는 점을 끌어 휘고, 셋업에서는 가장자리 점으로 크기를, 안쪽으로 자리를, Ctrl로 각도를 고친다
+function latticeTool(wp, sp, e) {
+  const f = now(), l = con('lattices', S.sel.name), m = mul(f.world[l.bone], gridMat(l)), to = inv(m), xy = gridVerts(S.doc, f.world, l, f.pose);
+  if (anim()) return dragPoints(xy, wp, sp, e, () => {
+    const start = f.raw.lattices[l.name].points, d = [...start], zero = l.points;
+    return moved => { for (const [v, q] of moved) along(to, q).forEach((n, k) => { d[v * 2 + k] = start[v * 2 + k] + n; }); putKey('lattices', l.name, 'points', [...d], zero); };
+  });
+  const i = nearestVertex(xy, sp), p = apply(to, ...wp), old = { ...l }, edge = (n, count) => n === 0 ? -1 : n === count - 1 ? 1 : 0, sx = edge(i % l.cols, l.cols), sy = -edge(Math.floor(i / l.cols), l.rows);
+  if (i < 0 && (Math.abs(p[0]) > l.w / 2 || Math.abs(p[1]) > l.h / 2)) { select(null); return null; }
+  const shift = (x, y) => { const c = apply(gridMat(old), x, y); return { x: c[0], y: c[1] }; };
+  return {
+    move(q, sq, ev) {
+      const n = apply(to, ...q), dx = n[0] - p[0], dy = n[1] - p[1];
+      if (ev.ctrlKey || ev.metaKey) E.setLattice(l.name, { ...old, rot: old.rot + wrap((Math.atan2(n[1], n[0]) - Math.atan2(p[1], p[0])) / RAD) });
+      else if (i < 0 || !sx && !sy) E.setLattice(l.name, { ...old, ...shift(dx, dy) });
+      else { const w = Math.max(1, old.w + sx * dx), h = Math.max(1, old.h + sy * dy); E.setLattice(l.name, { ...old, w, h, ...shift(sx * (w - old.w) / 2, sy * (h - old.h) / 2) }); }
     },
   };
 }

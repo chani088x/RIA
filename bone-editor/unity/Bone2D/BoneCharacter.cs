@@ -8,8 +8,9 @@
 //         c.Play("attack", 0.1f, false);              // 한 번만. 끝나면 c.Finished가 true
 //         c.Play("blink", 0.1f, true, 1);             // 1번 트랙: 키가 있는 값만 지금 동작 위에 겹친다
 //         c.Play(null, 0.2f, true, 1);                // 1번 트랙을 0.2초 동안 걷어 낸다
-//         var look = c.Play("look", 0, false, 2);     // 값으로 움직이는 자세: speed를 0으로 두고
-//         look.speed = 0; look.t = x * look.Duration; //   t를 직접 정한다. alpha는 세기, add는 덮지 않고 더하기
+//         c.Set("각도X", x);                          // 파라미터를 직접 정한다(마우스 따라보기, 마이크 입 모양)
+//         c.Set("각도X", x, 0.5f);                    // 동작이 정한 값과 반씩 섞는다
+//         c.Set("각도X", null);                       // 놓아 주면 동작의 값으로 돌아간다
 //         foreach (string slot in c.Hit(worldPoint)) { } // 이 점이 들어 있는 판정 영역, 앞에 있는 것부터
 //         c.skin = "밤고양이";
 //         c.onEvent += (name, text) => { };           // 이벤트 키를 지날 때
@@ -52,6 +53,7 @@ namespace Bone2D
             if (track == 0) { playing = animationName = name ?? ""; this.loop = loop; }
             return entry;
         }
+        public void Set(string param, float? value, float weight = 1) => Player?.Set(param, value, weight);
         public List<string> Hit(Vector3 worldPoint)
         {
             var p = transform.InverseTransformPoint(worldPoint) * pixelsPerUnit;

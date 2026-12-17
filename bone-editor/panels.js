@@ -16,7 +16,7 @@ const choose = (label, value, options, set) => field(label, h('select', { onchan
   options.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === (value ?? '') }, t); })), true);
 const slider = (label, value, min, max, step, set) => field(label, h('input', { type: 'range', min, max, step, value, oninput() { set(+this.value); redraw(); } }), true);
 
-const openState = { tree: true, order: false, con: true, skin: true, image: true, layer: true };
+const openState = { tree: true, order: false, con: true, skin: true, image: true, layer: true, param: true, lattice: true };
 const section = (key, title, ...kids) => h('details', { open: openState[key], ontoggle() { openState[key] = this.open; } }, h('summary', {}, title), kids);
 const isSel = (type, name) => S.sel?.type === type && S.sel.name === name || type === 'slot' && S.more.has(name);
 // 목록에서 슬롯 고르기. Ctrl은 하나씩, Shift는 사이를 전부. list는 보이는 차례대로의 이름들.
@@ -62,12 +62,15 @@ function renderTree() {
       S.skin !== 'default' && h('div', { className: 'grid' }, text('이름', S.skin, v => rename('skin', S.skin, v))),
       S.skin !== 'default' && h('p', { className: 'note' }, '이 스킨에서 슬롯의 이미지를 바꾸면 이 스킨에만 적용됩니다. 메시와 가중치는 기본 스킨과 같이 씁니다.'),
       h('div', { className: 'btns' }, btn('스킨 추가', () => { const n = uniq('스킨', namesOf('skin')); d.skins[n] = {}; S.skin = n; commit(); }))),
+    (d.params.length > 0 || !setup) && section('param', `파라미터 ${d.params.length}개`, paramList()),
     section('tree', '본과 슬롯', S.hide.size > 0 && h('div', { className: 'btns' }, btn(`숨긴 슬롯 ${S.hide.size}개 모두 보이기`, () => { S.hide.clear(); refresh(); })), out.length ? out : h('p', { className: 'note' }, q ? `'${S.find}'이(가) 들어간 이름이 없습니다` : '아직 본이 없습니다')),
     !setup && others.length > 0 && section('layer', '겹쳐 재생', h('p', { className: 'note' }, '체크한 애니메이션을 지금 것 위에 겹쳐 재생합니다. 키가 있는 값만 덮습니다. 눈 깜빡임이나 표정에 씁니다.'),
       others.map(n => h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: S.layers.includes(n), onchange() { S.layers = others.filter(o => o === n ? this.checked : S.layers.includes(o)); if (S.player) playLayers(); refresh(); } }), n))),
     section('order', anim() ? '그리는 순서 (지금 시간)' : '그리는 순서', h('p', { className: 'note' }, '위에 있을수록 앞에 그립니다. 끌어서 옮기세요.'), seenOrder.map(s => h('div', { className: 'row', ...dragRow('slot', s), ...dropRow(c => c.type === 'slot' && !c.names.includes(s), (c, up) => setOrder(reorder(currentOrder(), c.names, s, up))) },
       btn(s, e => pickRow(e, s, seenOrder), { className: 'pick', ariaPressed: isSel('slot', s) }),
       btn('위로', () => moveSlots(isSel('slot', s) ? picked() : [s], 1), { className: 'mini', disabled: s === order[0] }), btn('아래로', () => moveSlots(isSel('slot', s) ? picked() : [s], -1), { className: 'mini', disabled: s === order.at(-1) })))),
+    d.lattices.length > 0 && section('lattice', `격자 ${d.lattices.length}개`, d.lattices.filter(l => hit(l.name)).map(l => h('div', { className: 'row' },
+      btn(l.name, () => { select({ type: 'lattice', name: l.name }); setTool('mesh'); }, { className: 'pick', ariaPressed: isSel('lattice', l.name) }), h('small', {}, `${l.cols}×${l.rows}`)))),
     CONS.some(g => d[g].length) && section('con', '제약', CONS.flatMap(g => d[g].map(k => h('div', { className: 'row' },
       btn(k.name, () => select({ type: g, name: k.name }), { className: 'pick', ariaPressed: isSel(g, k.name) }), h('small', {}, CON_UI[g].title))))),
     section('image', `이미지 ${Object.keys(d.images).length}개`, Object.entries(d.images).map(([n, im]) => hit(n) && h('div', { className: 'row' },
@@ -81,17 +84,23 @@ function renderProps() {
   const { type, name } = S.sel || {};
   if (!type) return [h('p', { className: 'note' }, S.mode === 'setup' ? '본이나 이미지를 누르면 여기서 값을 고칠 수 있습니다.' : '캐릭터를 눌러 본을 고른 뒤 끌면 지금 시간에 키가 들어갑니다.')];
   if (S.more.size) return manyProps(picked());
-  return type === 'bone' ? boneProps(name) : type === 'slot' ? slotProps(name) : type === 'event' ? eventProps(name) : conProps(type, name);
+  return type === 'bone' ? boneProps(name) : type === 'slot' ? slotProps(name) : type === 'event' ? eventProps(name) : type === 'param' ? paramProps(name) : type === 'lattice' ? latticeProps(name) : conProps(type, name);
 }
 function transformFields(v, set) {
   return [num('X', v.x, n => set('translate', { x: n })), num('Y', v.y, n => set('translate', { y: n })), num('각도', v.rot, n => set('rotate', { rot: n })), h('span'),
     num('가로 배율', v.sx, n => set('scale', { sx: n }), .1), num('세로 배율', v.sy, n => set('scale', { sy: n }), .1),
     num('기울기 X', v.shx || 0, n => set('shear', { shx: n })), num('기울기 Y', v.shy || 0, n => set('shear', { shy: n }))];
 }
+// 고른 그림을 움직이는 본을 모두 품는 가장 안쪽 본
+function commonBone(names) {
+  const f = now(), on = names.flatMap(n => Object.keys(curAtt(f, n)?.att.weights || { [slot(n).bone]: 1 })), b = S.doc.bones.findLast(b => { const all = descendants(b.name); return on.every(n => all.has(n)); });
+  if (!b) throw new Error('고른 그림들이 한 본 아래에 있지 않아서 격자로 묶을 수 없습니다');
+  return b.name;
+}
 // 슬롯을 여러 개 골랐을 때
 let bindTo = '';
 function manyProps(names) {
-  const setup = S.mode === 'setup', f = now(), atts = names.map(n => curAtt(f, n)).filter(c => c?.att.image), first = slot(names[0]), p = f.pose.slots;
+  const setup = S.mode === 'setup', f = now(), atts = names.map(n => curAtt(f, n)).filter(c => c?.att.image), first = slot(names[0]), p = f.raw.slots;
   const same = get => names.every(n => get(n) === get(names[0])) ? get(names[0]) : null, meshes = atts.filter(c => c.att.uvs).length;
   if (bindTo && !bone(bindTo)) bindTo = '';
   const outlineAll = c => E.outline(c, cache[c.att.image].alpha, S.meshGap ?? undefined);
@@ -110,7 +119,7 @@ function manyProps(names) {
       h('div', { className: 'grid' }, field('연결할 본', h('select', { onchange() { bindTo = this.value; } }, [['', '각자의 본과 그 아래'], ...namesOf('bone').map(n => [n, `${n}과(와) 그 아래`])].map(([v, t]) => h('option', { value: v, selected: v === bindTo }, t))), true)),
       h('div', { className: 'btns' }, btn('본에 연결', () => { const bones = bindTo ? [...descendants(bindTo)].filter(n => bone(n).len > 0) : undefined; for (const c of atts) { if (!c.geo.uvs) outlineAll(c); E.bind(curAtt(f, c.slot.name), bones?.length ? bones : undefined); } S.brush.bone = null; commit(); toast(`그림 ${atts.length}개를 본에 연결했습니다`); }, { title: '메시가 아닌 그림은 먼저 메시로 바꿉니다' }),
         atts.some(c => c.att.weights) && btn('연결 해제', () => { for (const c of atts) delete c.geo.weights; commit(); }))],
-    setup && [h('h2', {}, '합치기'), h('div', { className: 'btns' },
+    setup && [h('h2', {}, '묶기'), h('div', { className: 'btns' }, atts.length > 0 && btn('격자로 같이 휘기', () => createLattice(commonBone(names), names), { title: '고른 그림만 격자 하나로 감쌉니다' }),
       btn('그림 한 장으로', () => mergeSlots(names), { title: '선화, 채색, 그림자처럼 늘 같이 움직이는 레이어를 합칩니다' }),
       btn('바꿔 끼우기로 모으기', () => { added('slot', E.gather(names)); toast("한 슬롯에 모았습니다. '보이기'에서 고르고, 애니메이션에서는 키로 바꿉니다"); }, { title: '눈 뜬 그림과 감은 그림처럼 하나씩만 보일 것들' }))],
     h('h2', {}, '순서와 보기'), h('div', { className: 'btns' }, btn('위로', () => moveSlots(names, 1)), btn('아래로', () => moveSlots(names, -1)),
@@ -133,6 +142,7 @@ function boneProps(name) {
     bound.length > 0 && h('p', { className: 'note' }, `제약 ${bound.map(k => `'${k.name}'`).join(', ')}이(가) 이 본을 움직입니다.`),
     setup && h('div', { className: 'btns' }, btn('이 본에 IK', () => createIk(name, 1)), b.parent && bone(b.parent)?.len > 0 && btn('부모까지 두 본 IK', () => createIk(name, 2)),
       btn('흔들림', () => createPhysics(name), { title: '이 본과 아래 본들이 머리카락이나 꼬리처럼 흔들립니다' }), btn('경로', () => createPath(name), { title: '이 본부터 이어진 본들이 곡선을 따라갑니다' }),
+      btn('격자', () => createLattice(name), { title: '이 본과 아래 본을 따라가는 그림을 네모로 감싸고, 점을 끌어 통째로 휩니다. 얼굴이나 머리카락에 씁니다' }),
       b.parent && btn('좌우 뒤집어 복제', () => added('bone', E.duplicateMirror(name)[0]), { title: '이 본과 아래 본들을 반대쪽에 하나 더 만듭니다. 왼팔이면 오른팔이 됩니다' }),
       btn('본 삭제', () => { remove('bone', name); commit(); }, { title: 'Delete' })),
     setup && h('div', { className: 'grid' }, choose('따라가기', '', [['', '따라갈 본 고르기…'], ...S.doc.bones.filter(o => !below.has(o.name)).map(o => o.name)], t => { if (t) createFollow(name, t); })),
@@ -168,6 +178,59 @@ function conProps(type, name) {
       btn(`${ui.title} 삭제`, () => { remove(type, name); commit(); })),
   ];
 }
+// 값 막대. 동작을 고치는 중이면 지금 시간에 키가 들어간다
+const paramValue = name => now().pose.params[name].value[0];
+function paramSlider(p) {
+  const v = paramValue(p.name), out = h('output', {}, v.toFixed(2));
+  return h('div', { className: 'param' }, btn(p.name, () => select({ type: 'param', name: p.name }), { className: 'pick', ariaPressed: isSel('param', p.name) }), out,
+    h('input', { type: 'range', ariaLabel: `${p.name} 값`, 'data-k': `값 ${p.name}`, min: p.min, max: p.max, step: (p.max - p.min) / 200, value: v, oninput() { setParam(p.name, +this.value); out.value = (+this.value).toFixed(2); redraw(); }, onchange: commit }));
+}
+function paramList() {
+  const { params } = S.doc, setup = S.mode === 'setup', can = anim() && duration(anim()) > 0 && !shaping() && !Object.keys(anim().params || {}).length;
+  return [
+    h('p', { className: 'note' }, setup ? '값은 애니메이션 모드에서 움직입니다.' : shaping() ? `'${S.anim}'은(는) 파라미터의 모양입니다. 막대는 미리 보기이고 키는 들어가지 않습니다.` : params.length ? '막대를 움직이면 지금 시간에 값의 키가 들어갑니다.' : '고개 돌리기나 눈 감기처럼 한쪽 끝에서 다른 쪽 끝까지 만든 애니메이션을 값 하나로 움직이게 합니다.'),
+    params.map(p => setup ? h('div', { className: 'row' }, btn(p.name, () => select({ type: 'param', name: p.name }), { className: 'pick', ariaPressed: isSel('param', p.name) })) : paramSlider(p)),
+    can && h('div', { className: 'btns' }, btn('지금 애니메이션을 파라미터로', () => { const p = E.createParam(S.anim); added('param', p.name); toast(`0초가 ${+p.min.toFixed(2)}, 마지막이 ${+p.max.toFixed(2)}입니다. 다른 애니메이션에서 값 막대로 움직이세요`); })),
+  ];
+}
+function paramProps(name) {
+  const p = con('params', name), others = namesOf('param').filter(n => n !== name), setup = S.mode === 'setup', range = (k, v) => E.setRange(name, { [k]: v });
+  return [
+    h('h2', {}, '파라미터'),
+    h('p', { className: 'note' }, `모양 '${p.anim}'의 처음이 최소, 끝이 최대입니다. 원래 값일 때의 모양은 원래 그림과 같아야 합니다.`),
+    h('div', { className: 'grid' }, text('이름', name, n => rename('param', name, n)), num('최소', p.min, n => range('min', n), .1), num('최대', p.max, n => range('max', n), .1), num('원래 값', p.value[0], n => range('value', [n]), .1)),
+    h('div', { className: 'btns' }, btn('모양 고치기', () => openShape(p.anim)), btn('파라미터 삭제', () => { remove('param', name); fixRefs(); commit(); }, { title: '모양 애니메이션은 남습니다' })),
+    (others.length > 0 || S.doc.corners.length > 0) && [h('h2', {}, '대각선 보정'), h('p', { className: 'note' }, '두 값을 함께 움직였을 때만 더해지는 모양입니다. 두 막대를 비스듬한 자리까지 옮긴 뒤 짝을 고르세요.'),
+      S.doc.corners.filter(c => name in c.at).map(c => h('div', { className: 'row' }, btn(c.anim, () => openShape(c.anim), { className: 'pick', ariaPressed: S.anim === c.anim, title: Object.entries(c.at).map(([n, v]) => `${n} ${+v.toFixed(2)}`).join(', ') }), btn('삭제', () => { remove('anim', c.anim); fixRefs(); commit(); }, { className: 'mini' }))),
+      !setup && others.length > 0 && h('div', { className: 'grid' }, choose('더하기', '', [['', '짝이 될 파라미터 고르기…'], ...others], n => {
+        if (!n) return;
+        const at = Object.fromEntries([name, n].map(k => [k, +paramValue(k).toFixed(3)]));
+        if ([name, n].some(k => at[k] === con('params', k).value[0])) return toast('두 값을 모두 원래 값이 아닌 자리로 옮긴 뒤 고르세요');
+        openShape(E.createCorner(at)); S.t = 0; toast('지금 자리에서 본과 정점을 끌어 어긋난 곳을 맞추세요');
+      }))],
+  ];
+}
+const softDrag = () => [h('div', { className: 'grid' }, slider('같이 끌기', S.soft, 0, 400, 5, v => { S.soft = v; })), h('p', { className: 'note' }, '고른 점에서 원 안에 있는 점들이 부드럽게 따라옵니다. 점을 여럿 고르고 Alt를 누른 채 끌면 키우거나 줄이고, Ctrl을 누르면 돌립니다.')];
+function latticeProps(name) {
+  const l = con('lattices', name), setup = S.mode === 'setup', set = k => v => E.setLattice(name, { [k]: v }), size = k => v => set(k)(clamp(Math.round(v), 2, 20)), below = descendants(l.bone);
+  const toggle = (n, on) => { l.slots = namesOf('slot').filter(o => o === n ? on : l.slots.includes(o)); commit(); };
+  return [
+    h('h2', {}, setup ? '격자' : `격자 ${name}`),
+    h('p', { className: 'note' }, setup ? '네모 안의 그림을 통째로 휩니다. 가장자리 점을 끌면 크기가, 안쪽을 끌면 자리가, Ctrl을 누르고 끌면 각도가 바뀝니다. 휘는 일은 애니메이션 모드에서 합니다.' : '점을 끌면 지금 시간에 키가 들어갑니다. 메시 정점 도구(M)로 끕니다.'),
+    !setup && softDrag(),
+    h('div', { className: 'grid' }, setup && text('이름', name, n => rename('lattice', name, n)),
+      setup && choose('본', l.bone, namesOf('bone'), b => { // 화면에서 제자리에 있게 새 본의 기준으로 바꾼다
+        const w = setupWorld(S.doc), p = Bone2D.parts(mul(mul(inv(w[b]), w[l.bone]), gridMat(l)));
+        l.bone = b; E.setLattice(name, { x: p.x, y: p.y, rot: p.rot, w: l.w * p.sx, h: l.h * Math.abs(p.sy) });
+      }),
+      num('가로 점', l.cols, size('cols')), num('세로 점', l.rows, size('rows')),
+      setup && [num('X', l.x, set('x')), num('Y', l.y, set('y')), num('너비', l.w, set('w')), num('높이', l.h, set('h')), num('각도', l.rot, set('rot'))]),
+    setup && h('p', { className: 'note' }, '점의 수를 바꾸면 만들어 둔 휜 모양을 새 점으로 옮겨 적습니다.'),
+    setup && [h('h2', {}, '휠 그림'), h('p', { className: 'note' }, '아무것도 체크하지 않으면 이 본과 아래 본을 따라가는 그림을 모두 휩니다.'),
+      S.doc.slots.filter(s => l.slots.includes(s.name) || below.has(s.bone) || Object.keys(curAtt(now(), s.name)?.att.weights || {}).some(b => below.has(b))).map(s => h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: l.slots.includes(s.name), onchange() { toggle(s.name, this.checked); } }), s.name))],
+    h('div', { className: 'btns' }, btn('본 선택', () => select({ type: 'bone', name: l.bone })), setup && btn('격자 삭제', () => { remove('lattice', name); commit(); }, { title: 'Delete' })),
+  ];
+}
 function eventProps(name) {
   const keys = anim()?.events?.[name]?.fire || [];
   return [
@@ -180,7 +243,7 @@ function eventProps(name) {
 }
 const hex = c => '#' + c.slice(0, 3).map(v => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
 function slotProps(name) {
-  const s = slot(name), setup = S.mode === 'setup', f = now(), p = f.pose.slots[name], c = curAtt(f), names = attNames(name);
+  const s = slot(name), setup = S.mode === 'setup', f = now(), p = f.raw.slots[name], c = curAtt(f), names = attNames(name);
   const setColor = col => { if (setup) s.color = col; else putKey('slots', name, 'color', col, s.color); };
   return [
     c && S.tool === 'weight' && weightProps(c),
@@ -193,7 +256,7 @@ function slotProps(name) {
       num('불투명', p.color[3], n => setColor([...p.color.slice(0, 3), clamp(n, 0, 1)]), .1),
       setup && choose('합성', s.blend, BLEND_UI, b => { s.blend = b; }),
       choose('추가', '', [['', '이 슬롯에 이미지 더하기…'], ...Object.keys(S.doc.images)], n => { if (n) addAttachment(s, n); })),
-    c?.att.uvs && S.tool === 'mesh' && [h('div', { className: 'grid' }, slider('같이 끌기', S.soft, 0, 400, 5, v => { S.soft = v; })), h('p', { className: 'note' }, '고른 점에서 원 안에 있는 점들이 부드럽게 따라옵니다. 점을 여럿 고르고 Alt를 누른 채 끌면 키우거나 줄이고, Ctrl을 누르면 돌립니다.')],
+    c?.att.uvs && S.tool === 'mesh' && softDrag(),
     c && setup && attProps(c),
     c && S.tool === 'mesh' && !setup && h('p', { className: 'note' }, c.att.uvs ? '점을 끌면 지금 시간에 변형 키가 들어갑니다.' : '이 이미지는 메시가 아닙니다. 셋업 모드에서 메시로 바꿔 주세요.'),
     setup && h('div', { className: 'btns' }, c?.att.image && btn('클리핑 추가', () => createClip(c), { title: '정한 모양 안쪽만 보이게 자릅니다' }), c?.att.image && btn('판정 영역 추가', () => createBox(c), { title: '게임에서 이곳을 눌렀는지 알아낼 때 씁니다. 화면에는 보이지 않습니다' }), c && btn(c.att.image ? '이미지 떼기' : '모양 떼기', () => detach(c)), btn('슬롯 삭제', () => { remove('slot', name); commit(); }, { title: 'Delete' })),
@@ -230,12 +293,12 @@ function attProps(c) {
     h('div', { className: 'grid' }, choose('그림', c.att.image, Object.keys(S.doc.images), v => {
       E.setAttImage(c, v, S.skin);
       const { att } = E.attOf(c.slot.name, S.skin, c.name), { alpha, w, h } = cache[v];
-      if (att.uvs && Core.outside(att, Core.maskOf(w, h, i => alpha[i])) > .01) toast("새 그림이 메시보다 커서 일부가 보이지 않습니다. '격자로 만들기'로 메시를 다시 만들거나 정점을 넓혀 주세요");
+      if (att.uvs && Core.outside(att, Core.maskOf(w, h, i => alpha[i])) > .01) toast("새 그림이 메시보다 커서 일부가 보이지 않습니다. '바둑판으로 만들기'로 메시를 다시 만들거나 정점을 넓혀 주세요");
     }), transformFields(c.att, (p, v) => E.place(c, v))),
     h('h2', {}, n ? `메시 정점 ${n}개` : '메시'),
     h('div', { className: 'grid' }, num('간격', gap, v => { S.meshGap = clamp(v, least, 2000); }), h('span'),
       num('가로 칸', S.cols, v => { S.cols = clamp(Math.round(v), 1, 30); }), num('세로 칸', S.rows, v => { S.rows = clamp(Math.round(v), 1, 30); })),
-    h('div', { className: 'btns' }, btn('외곽선 따라 만들기', () => make(outlineOf())), btn('격자로 만들기', () => make(Geom.gridMesh(S.cols, S.rows, im.w, im.h))),
+    h('div', { className: 'btns' }, btn('외곽선 따라 만들기', () => make(outlineOf())), btn('바둑판으로 만들기', () => make(Geom.gridMesh(S.cols, S.rows, im.w, im.h))),
       n && btn('메시 해제', () => { setMesh(c, null); commit(); })),
     n && S.tool === 'mesh' && h('p', { className: 'note' }, '두 번 누르면 정점이 생기고, 고른 뒤 Delete로 지웁니다. 빈 곳을 끌면 여러 개를 고릅니다.'),
     n && S.tool !== 'weight' && h('div', { className: 'btns' }, btn(c.att.weights ? '가중치 고치기' : '본 연결하고 가중치 칠하기', () => { setTool('weight'); if (!c.att.weights) bindDefault(c); })),
