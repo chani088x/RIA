@@ -240,6 +240,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
   if (plan && !plan.얼굴 && both.length === 2 && all('face').length) { const m = measure({ eyes: both, nose: all('nose')[0], mouth: M, face: all('face')[0], hair: all('front hair')[0] }); plan.얼굴 = { ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map(px)])), 각도: [30, 18] }; }
   const drawn = plan?.얼굴, bad = drawn && [['눈선', 2, 2], ['중심선', 2, 4], ['머리', 2, 2], ['각도', 2, 2]].find(([k, a, b]) => !(Array.isArray(drawn[k]) && drawn[k].length >= a && drawn[k].length <= b && drawn[k].flat().every(Number.isFinite) && (k === '각도' || drawn[k].every(v => v.length === 2))));
   if (bad) throw new Error(`설계도: 얼굴의 ${bad[0]}을(를) 읽을 수 없습니다. 이 줄을 지우면 다시 잽니다`);
+  if (drawn?.제한 && !(Array.isArray(drawn.제한) && drawn.제한.length === 2 && drawn.제한.every(v => Number.isFinite(v) && v > 0))) throw new Error('설계도: 얼굴의 제한은 [화면 왼쪽으로 도는 각도, 오른쪽으로 도는 각도]로 적습니다. 0보다 커야 합니다. 지우면 다시 정합니다');
   const cross = drawn && all('face').length && Object.fromEntries(['눈선', '중심선', '머리'].map(k => [k, drawn[k].map(un)]));
   const { eyes, th } = seat(cross), seats = []; // seats: [본, 얼굴 면에서 나온 정도(얼굴 폭 단위)]
   if (cross) {
@@ -325,7 +326,10 @@ function rig(p, parts, [W, H], { plan } = {}) {
       const behind = q => level(q.name) < level(all('face')[0].name); // 얼굴 뒤에 그린 옆머리는 뒤로 묶은 머리다
       for (const [name, n, list, f] of [['앞머리 격자', '앞머리 본', all('front hair'), form.앞머리], ['옆머리 격자', '옆머리 본', all('side hair').filter(q => !behind(q)), form.앞머리], ['묶은머리 격자', '옆머리 본', all('side hair').filter(behind), -.12], ['뒷머리 격자', '뒷머리 본', all('back hair'), form.뒷머리]]) if (has(n) && list.length) h.bend(name, n, names(list), f);
       for (const [n, e] of Object.entries(lines)) if (e.깊이 !== undefined) { const b = mine.bones[n]?.[0]; if (!Number.isFinite(e.깊이) || !b) throw new Error(`설계도: ${n}의 깊이를 쓸 수 없습니다. 본이 있는 부위에 얼굴 폭을 1로 본 숫자로 적습니다(얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤 -0.15)`); h.ride(b, e.깊이); }
-      const far = clamp((42 - Math.abs(h.turned) * 180 / Math.PI) / drawn.각도[0], .3, 1), free = v => v * (v * box.lean > 0 ? far : 1); // 이미 돌아간 쪽으로는 덜 돈다: 정면에서 42도를 넘기면 먼 쪽 볼과 눈이 남아 있지 않다
+      // 그려진 얼굴에서 좌우로 몇 도까지 도는가. 파라미터의 끝(-1, 1)이 이 각도라서 어떤 동작이나 컨트롤러도 넘지 못한다
+      // 보는 쪽: 정면에서 42도를 넘기면 먼 쪽 볼과 눈이 남아 있지 않다. 반대쪽: 안 그려진 옆얼굴이 나올 차례라 10도를 넘기면 두 눈이 벌어지고 얼굴이 무너진다. 정면에 가까울수록 풀린다
+      const most = drawn.각도[0], seen = Math.abs(h.turned) * 180 / Math.PI, same = clamp(42 - seen, .3 * most, most), back = Math.min(most, most + (10 - most) * Math.min(1, seen / 10));
+      drawn.제한 ??= (box.lean > 0 ? [back, same] : [same, back]).map(v => Math.round(v)); const free = v => v * Math.min(1, drawn.제한[v < 0 ? 0 : 1] / most);
       const body = p.doc.slots.filter(s => ['골반', '몸통', '목'].includes(s.bone)), sheet = new Map(body.map(s => [s.name, parts.find(q => q.name === s.name)]));
       { const neck = body.filter(s => s.bone === '목' || sheet.get(s.name)?.t > F.b + .02 * u).map(s => s.name), chin = h.flat(F.cx, F.b)[1]; // 목 위쪽은 턱을 따라가고 아래쪽은 몸에 남는다
         if (neck.length) h.bend('목 격자', '골반', neck, { z: (a, v) => .2 * clamp((v - chin + .3) / .3, 0, 1), hold: [-9, 9] }, 9); }
@@ -337,13 +341,13 @@ function rig(p, parts, [W, H], { plan } = {}) {
         b.bend('몸 격자', '골반', [...sheet.keys()].filter(n => sheet.get(n)), front);
         for (const { name: n, parent } of p.doc.bones) if (['골반', '몸통'].includes(parent) && !['몸통', '목'].includes(n) && !bound.has(n) && (!/-target$/.test(n) || holds.has(n)) && !legs.flat().includes(n)) b.ride(n, /꼬리|날개|망토|가방|배낭/.test(n) ? back : front);
         b.ride('머리', { z: () => 0, nod: () => .3, hold: [-9, 9] }); // 숙이거나 젖히면 고개도 목을 따라 오르내린다. 옆으로는 목이 축이라 제자리다
-        b.params(undefined, ['몸각도X', '몸각도Y'], '몸'); }
+        b.params(free, ['몸각도X', '몸각도Y'], '몸'); } // 고개가 덜 도는 쪽으로는 몸도 그만큼 덜 돈다
       if (eyes.length) gaze(p, eyes, move);
       { const size = .45 * F.w, top = Math.max(...parts.map(q => q.t)) + 1.8 * size; // 컨트롤러: 그림을 가리지 않게 머리 위에 한 줄로 놓는다
         p.edit([['시선', '시선X', eyes.length], ['얼굴', '각도X', 1], ['몸', '몸각도X', trunk]].flatMap(([name, x, on], i) => on ? [{ op: 'control', name, params: [x, x.replace('X', 'Y')], at: [F.cx + (i - 1) * 2.8 * size, top].map(round), size: round(size) }] : [])); }
       const value = (param, list) => look.push({ op: 'keys', anim: '둘러보기', param, value: list.map(([s, v]) => [s, round(v / 1.08 * 1000) / 1000]), curve: smooth }), nod = [0, 0, -.2, .1, .15, 0, -.2, .1, .15, 0, -.1, 0]; // 1.08: 지나쳤다 돌아올 때가 끝까지 돌린 것이다
       value('각도X', late(turn)); value('각도Y', late(turn).map(([s], i) => [s, nod[i]])); if (trunk) value('몸각도X', late(turn, lag * 2).map(([s, v]) => [s, .6 * v])); value('시선X', late(turn, -lag).map(([s, v]) => [s, .7 * v])); // 지나가는 동안 고개가 조금 숙여져 호를 그리고, 시선은 고개보다 먼저 간다
-      notes.push(`고개 돌리기: 얼굴이 ${round(box.tilt * 180 / Math.PI)}도 기울었고 ${Math.abs(box.lean) < .04 * box.w ? '정면을 봅니다' : `화면 ${box.lean < 0 ? '왼쪽' : '오른쪽'}으로 ${Math.round(Math.abs(h.turned) * 180 / Math.PI)}도쯤 돌아가 있습니다`}. 설계도의 '얼굴'에 적은 십자선이 그림과 맞는지 확인-십자선.png로 보세요`);
+      notes.push(`고개 돌리기: 얼굴이 ${round(box.tilt * 180 / Math.PI)}도 기울었고 ${Math.abs(box.lean) < .04 * box.w ? '정면을 봅니다' : `화면 ${box.lean < 0 ? '왼쪽' : '오른쪽'}으로 ${Math.round(Math.abs(h.turned) * 180 / Math.PI)}도쯤 돌아가 있습니다`}. 거기서 화면 왼쪽으로 ${Math.min(most, drawn.제한[0])}도, 오른쪽으로 ${Math.min(most, drawn.제한[1])}도까지 돕니다(설계도의 '제한'). 설계도의 '얼굴'에 적은 십자선이 그림과 맞는지 확인-십자선.png로 보세요`);
     } else {
     slide('이목구비', 1, lag);
     if (all('face').length) slide('얼굴 본', .6, lag);
