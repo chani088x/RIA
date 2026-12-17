@@ -11,7 +11,7 @@ Live2D 공식 매뉴얼, Esoteric Software (*Spine Tips #9*), CLIP STUDIO TIPS, 
 | **Live2D Cubism 공식 매뉴얼** (*About Material Separation*, *Notes on PSD Creation*) | PSD 기술 규격(8-bit RGB, sRGB, 레이어 마스크·Fill 불투명도 금지, 블렌드 모드 `Normal/Multiply/Add` 제한), 부위별 표준 분리 및 오버페인팅 규칙 |
 | **Esoteric Software — Spine Tips #9** (*Cutting Your Assets*) | 관절 끝 원형(Ball-and-Socket) 처리, 팔다리 일자(Straight) 제작 원칙, 선화 안쪽 채색 연장(Seam Bleed 방지) |
 | **CLIP STUDIO TIPS** (*Live2D/Spine2D 파츠 분리 & 덧그리기*) | 2K~4K 해상도, 원본 백업, 전경 숨김 → 베이스 레이어 → 투명 픽셀 잠금(Lock Transparent Pixel) 셰이딩 → 숨겨진 선화 보완 5단계 덧그리기 기법 |
-| **Brian Tsui (Iron Vertex) — YouTube** | 완성된 평면 JPG/PNG 한 장을 리깅 가능한 파츠로 분해하는 실전 커팅 철학("깔끔한 커팅이 리깅 품질을 결정한다") |
+| **Brian Tsui (Iron Vertex) — YouTube** | 완성된 평면 JPG/PNG 한 장을 리깅 가능한 파츠로 분해하는 실전 커팅 방법 |
 | **Kira Omori — YouTube** | 입문자용 CSP 기반 VTuber/Live2D 파츠 분리 및 물리 연동용 머리카락 클러스터 분할 |
 | **YoshinoArt — YouTube** | 정밀 레이어 분할 템플릿(8층 눈 구조, 6층 립싱크 입 구조, Head XY용 다층 앞머리/옆머리/뒷머리) |
 | **한국/일본 Live2D·Spine2D 강좌** (한세륜, 정세영, note/YouTube パーツ分け) | **그림자 통합 절대 금지** 원칙, 턱 아래 목 깊숙한 연장, 눈꺼풀/입술 피부 마스크(Skin Patch), 클리핑 기반 그림자/하이라이트 설계 |
@@ -46,7 +46,8 @@ Live2D 공식 매뉴얼, Esoteric Software (*Spine Tips #9*), CLIP STUDIO TIPS, 
   8. `눈 소켓 피부 패치 (Eye Socket Skin Patch)` — 눈 뒤쪽 얼굴 베이스에 구멍이 없도록 완전한 피부색으로 메움
 
 ### B. 입 (Mouth) — 립싱크(A·I·U·E·O) 및 표정
-- **기본 1분할 (`i2a`)**: `입.png` 단일 레이어 (또는 표정 차분 어태치먼트 교체)
+- **기본: 메시 변형 (`i2a`, Live2D 방식)**: 벌린 입 한 장을 메시로 윗입술 선, 아랫입술 선, 입안으로 나눠 쓰고, `입-다문`, `입-조금`의 윤곽까지 이어서 변형한다. 조각을 따로 그리지 않아도 된다
+- 아래 6분할은 조각마다 그림을 따로 그려 손으로 리깅하는 방식이다. 혀나 이가 입술과 따로 놀아야 할 때만 쓴다
 - **프로 6분할 (립싱크/VBridger급)**:
   1. `윗입술 선 + 윗입술 피부 마스크 (Upper Lip + Lip Skin Mask)` — 입이 닫혔을 때 입안을 덮어 가리는 피부 패치
   2. `아랫입술 선 + 아랫입술 그림자/피부 마스크 (Lower Lip + Mask)`

@@ -31,6 +31,7 @@ Rules:
 | 파일명 | 오버페인팅 & 분할 핵심 | `{DESCRIPTION}` 예시 |
 |---|---|---|
 | `뒷머리.png` | 머리·목·몸통 뒤에 가려진 영역까지 한 덩어리로 완성 | `back hair, all the hair falling behind the head, neck and body as one complete continuous shape including the area hidden behind the head and torso` |
+| `왼묶은머리.png`, `오른묶은머리.png` | 뒤나 옆으로 묶은 머리. 묶은 자리부터 끝까지 한 장, 뒤통수는 뺀다. 고개를 돌리면 뒤통수 뒤로 숨거나 드러난다 | `only the tied ponytail from the hair tie to its tip as one complete piece, without the hair on the back of the head` |
 | `앞머리.png` | 이마 앞머리·옆머리·가슴 앞 가닥 포함 (뒷머리 제외) | `front bangs and side hair locks falling in front of the face and shoulders, excluding the back hair` |
 | `머리장식.png` (`머리장식 1.png`, `2.png`...) | 후드·헤일로·리본·동물귀 등 앞/뒤가 나뉘면 번호로 분리 | `head accessory ({구체적 묘사}), complete shape including hidden attachment areas` |
 | `안경.png` | 있을 때만 분리 | `glasses frames and lenses only` |
@@ -51,6 +52,7 @@ Rules:
 | `왼눈썹.png` / `오른눈썹.png` | 앞머리에 가린 끝부분까지 완성 | `the character's left/right eyebrow (viewer's right/left) only, completing any part hidden under bangs` |
 | `코.png` | 코 선/점/그림자만 | `the nose line and subtle nose shadow only` |
 | `입.png` | 입 선·입술·입안 | `the mouth only, keeping exact expression and position` |
+| `입-다문.png` / `입-조금.png` / `입-크게.png` | 입이 여닫힐 때의 본보기 모양. `i2a`가 윤곽을 재서 벌린 입 그림을 메시로 변형한다. 원본이 벌린 입이면 다문(필수)·조금, 다문 입이면 크게(필수)·조금 | 얼굴만 자른 그림으로 새 대화에서 뽑는다. 지시문은 `illust2anim/나노바나나-레이어분할.md`의 입 모양 표 |
 | `왼귀.png` / `오른귀.png` | 머리카락에 가린 부분까지 완성 | `the character's left/right ear (viewer's right/left), completing hidden areas behind hair` |
 | `귀걸이.png` | 있을 때만 분리 (좌우 분리 권장) | `the character's earring(s) only` |
 

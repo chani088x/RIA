@@ -1,13 +1,11 @@
 *.zip
 *.unitypackage
 *.bones.json
+*.bones.json.bak
 /.claude/
 .impeccable/
 __pycache__/
 node_modules/
-/screenshot.png
-/bend-compare.png
-/시험-parts/
-/코유키-parts/
-/고양이-parts/
-/여우-parts/
+/*.png
+/*.mp4
+/*-parts/

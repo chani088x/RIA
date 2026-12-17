@@ -12,8 +12,12 @@
 |---|---|---|
 | Bone 생성 / 위치 교정(그림 고정) | `bone`, `moveBone`, `setBone`, `reparent`, `mirrorBones` | `from:[x,y]`, `to:[x,y]`, `noRot`, `noScale`, `shx`, `shy` |
 | Slot 바인딩 / 블렌드 / 알파 / 이미지 교체 | `slotBone`, `setSlot`, `attach`, `gather` | `blend: "normal"\|"add"\|"multiply"\|"screen"\|"overlay"`, `color:[r,g,b,a]`, `att` |
+| **Attachment Key (손·표정 바꿔 끼우기)** | `gather` → `keys`(`att`) | `{ "op":"gather", "slots":["손","손-주먹"] }` 뒤에 `{ "op":"keys", "anim":"인사", "slot":"손", "att":[[0,"손"],[0.3,"손-주먹"]] }` |
+| **Live2D 파라미터(입 벌림, 고개 각도 등)** | `addParam`, `keys`의 `param` | 모양을 시간 순서로 늘어놓은 애니메이션으로 파라미터를 만든다: `{ "op":"addParam", "anim":"입모양", "name":"입벌리기", "min":0, "max":1 }`. 동작에는 값만 넣는다: `{ "op":"keys", "anim":"말하기", "param":"입벌리기", "value":[[0,0],[0.13,0.8],[0.3,0.2],[0.5,0]], "curve":"부드럽게" }`. 모양은 재생할 때 본과 슬롯에 더해진다 |
+| **네 모서리 키폼(대각선)** | `corner` | `{ "op":"corner", "at":{ "각도X":1, "각도Y":1 } }`. 두 값이 함께 커질수록 더해지는 애니메이션이 생긴다. 그 0초를 `keys`와 `deform`으로 다듬는다 |
+| **값으로 그려 보기** | `render --params` | `node bone-editor/cli.js render 파일 확인.png --params 각도X=1,각도Y=-1` |
 | Draw Order 변경 (셋업 / 타임라인) | `order`, `keys` (`order`) | `above`, `below` |
-| Mesh & 격자 Mesh & 자동 웨이트 | `mesh`, `grid`, `bind`, `unbind` | `gap`(정점 간격 px), `cols`, `rows`, `bones` |
+| Mesh & 바둑판 Mesh & 자동 웨이트 | `mesh`, `grid`, `bind`, `unbind` | `gap`(정점 간격 px), `cols`, `rows`, `bones` |
 | Weights 붓 (한 곳만 본에 더 붙이기/떼기) | `weight` | `{ "op":"weight", "slots":"하의", "bone":"골반", "at":[x,y], "to":[x,y], "r":80, "value":1 }` (허리처럼 몸에 붙은 자리를 붙잡거나, 늘어진 곳만 흔들 때) |
 | **2-Bone IK (발 고정 / 팔꿈치)** | `ik` | `{ "op":"ik", "bone":"왼다리2", "count":2 }` → 타깃 본 자동 생성 |
 | **Transform Constraint (2.5D 시차/음수 믹스)** | `follow`, `setCon` | `{ "op":"follow", "bone":"뒷머리", "target":"얼굴컨트롤", "mix":[0, -0.5, 0] }` (`[회전, 이동, 크기]`) |
@@ -21,6 +25,7 @@
 | **Path Constraint (리본/긴머리/입)** | `path`, `setCon` | `{ "op":"path", "bone":"리본1" }` |
 | **Clipping Mask (눈동자/입 클리핑)** | `clip` | `{ "op":"clip", "slot":"왼흰자", "points":[[x,y],...], "end":"왼눈동자" }` |
 | **Keyframe & Graph Curves** | `keys` | `rotate`, `translate`, `scale`, `shear`, `color`, `att`, `order`, `curve`: `"선형"\|"부드럽게"\|"가속"\|"감속"\|"튕김"\|"계단"` |
+| **Live2D 워프 디포머(얼굴·머리카락을 한 덩어리로 휘기)** | `lattice`, `setLattice` | `{ "op":"lattice", "bone":"머리", "name":"얼굴 격자", "slots":["얼굴","*눈*","*흰자*","코","입*"], "cols":7, "rows":5 }` 뒤에 `{ "op":"deform", "anim":"각도X", "lattice":"얼굴 격자", "t":2, "at":[x,y], "r":150, "move":[20,0] }`. 팔다리에는 쓰지 않는다 |
 | **Soft Mesh Deform (고개·몸통 돌리기/볼)** | `deform` | `{ "op":"deform", "anim":"대기", "slots":"상의", "t":1.3, "at":[x,y], "r":120, "move":[0,6], "scale":1.02, "curve":"부드럽게" }` (복귀 시 `r:0`) |
 
 ---
@@ -28,6 +33,7 @@
 ## 2. 실전 JSON 템플릿
 
 ### A. 2.5D 고개 돌리기 시차 세팅 (`follow` 활용)
+얼굴과 두 눈이 있는 그림은 초벌이 파라미터 `각도X`, `각도Y`를 만들어 턱선과 볼까지 돌린다([쓰는 법](../../live2d-asymmetric-game-rigging/references/bone2d-mapping.md), [부위마다의 깊이](../../live2d-angle-depth/references/bone2d-mapping.md)). 아래는 그것이 없는 프로젝트에서 손으로 만드는 법이고, 얼굴 윤곽은 변하지 않는다.
 ```json
 [
   { "op": "bone", "name": "얼굴컨트롤", "parent": "머리", "from": [0, 880] },
@@ -46,7 +52,7 @@
 [
   { "op": "keys", "anim": "대기", "bone": "골반", "translate": [[0,0,0],[1.5,0,-3],[3.6,0,0]], "curve": "부드럽게" },
   { "op": "keys", "anim": "대기", "bone": "몸통", "translate": [[0,0,0],[1.55,0,6],[3.6,0,0]], "curve": "부드럽게" },
-  { "op": "keys", "anim": "대기", "bone": "왼팔1", "rotate": [[0,0],[0.15,-0.5],[1.7,2.2],[3.6,0]], "curve": "부드럽게" },
+  { "op": "keys", "anim": "대기", "bone": "왼팔 본", "rotate": [[0,0],[0.15,-0.5],[1.7,2.2],[3.6,0]], "curve": "부드럽게" },
   { "op": "keys", "anim": "대기", "bone": "오른팔1", "rotate": [[0,0],[0.15,0.5],[1.7,-2.2],[3.6,0]], "curve": "부드럽게" },
   { "op": "keys", "anim": "대기", "bone": "머리", "rotate": [[0,0],[0.2,-0.6],[1.75,1.8],[3.6,0]], "curve": "부드럽게" }
 ]
