@@ -1,13 +1,20 @@
 // 나뉜 레이어(parts.json)를 보고 본을 심고, 메시와 흔들림을 넣고, 기본 애니메이션을 만든다.
 // 좌표는 뼈대 도구와 같다: 캔버스 아래 가운데가 (0, 0), y는 위쪽.
 'use strict';
+const { mouth } = require('./mouth.js'), { draft, grow, FACE } = require('./tree.js'), { lids, lineOf } = require('./eyes.js'), { measure, volume, head } = require('./head.js'), B = require('../bone-editor/runtime.js');
 
 const HEAD = ['face', 'ears', 'headwear'], FEATURES = ['nose', 'mouth', 'eyewear', 'eyebrow'], EYE = ['eyewhite', 'irides', 'eyelash'];
 // 레이어 이름의 '-' 뒤가 이런 말이면 몸에 붙지 않고 따로 흔들린다
 const HANG = /고리|방울|펜던트|열쇠|지퍼/, SOFT = /깃|리본|넥타이|스카프|망토|자락|프릴|레이스/; // 매달린 단단한 것(휘지 않고 추처럼), 늘어진 천
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), round = v => Math.round(v * 10) / 10;
 
-function rig(p, parts, [W, H]) {
+// 이름은 달라도 도구가 아는 사람의 부위
+const ALIAS = [[/땋은|묶은|꽁지|양갈래|포니/, 'side hair'], [/모자|헬멧|왕관/, 'headwear'], [/치마|바지|스커트/, 'bottomwear'], [/셔츠|재킷|코트|조끼|드레스|원피스/, 'topwear']];
+const BEAST = /앞다리|뒷다리|앞발|뒷발/; // 네발짐승은 얼굴이 있어도 사람처럼 골반 위에 세우지 않는다
+
+// plan: 설계도({ 부위: { 이름: { 붙은곳, 본, 움직임, 세기 } } }). 적힌 부위는 설계도대로 하고, 도구가 모르는 부위는 이 자리에서 채워 넣는다
+// 사람의 팔, 다리, 신발, 꼬리, 날개도 설계도가 맡는다(팔다리가 휘지 않는다). plan을 주지 않으면 예전 초벌 그대로다: 그 본 이름에 기대는 옛 다듬기.js가 있다
+function rig(p, parts, [W, H], { plan } = {}) {
   const notes = [], ops = [], ends = {}, angle = { root: 0 }; // angle: 본이 화면에서 향하는 각도(라디안)
   // 레이어마다 화면 좌표의 범위와, 불투명한 점을 훑는 함수
   for (const q of parts) {
@@ -28,8 +35,117 @@ function rig(p, parts, [W, H]) {
   const put = (list, to) => { if (list.length) ops.push({ op: 'slotBone', slots: names(list), bone: to }); };
   const mid = (q, x0, x1, y0, y1) => { let n = 0, sx = 0, sy = 0; q.each((x, y) => { if (x >= x0 && x < x1 && y >= y0 && y < y1) { n++; sx += x; sy += y; } }); return n ? [sx / n, sy / n] : null; };
 
+  // ── 옷과 천: 위는 몸에 붙고 아래는 늘어져 흔들린다 ──
+  const drapes = [], swings = [], droops = [], told = [];
+  const span = (q, y0, y1) => { let l = Infinity, r = -Infinity; q.each((x, y) => { if (y >= y0 && y <= y1) { l = Math.min(l, x); r = Math.max(r, x); } }); return l < r ? [l, r] : [q.l, q.r]; };
+  const low = (q, x, w) => { let v = Infinity; q.each((i, j) => { if (Math.abs(i - x) <= w) v = Math.min(v, j); }); return v < q.t ? v : q.b; };
+  const lerp = (a, b, k) => a + (b - a) * k;
+  // q를 왼쪽에서 오른쪽으로 n줄, 줄마다 k마디로 늘어뜨린다. 주름처럼 위의 폭에서 밑단의 폭으로 벌어진다. list: 같은 본을 쓸 레이어들
+  const drape = (list, q, base, parent, n, k) => {
+    const [tl, tr] = span(q, q.t - .15 * q.h, q.t), top = q.t - .04 * q.h, chains = Array.from({ length: n }, (_, i) => {
+      const s = n > 1 ? lerp(.05, .95, i / (n - 1)) : .5, a = [lerp(tl, tr, s), top], hem = lerp(q.l, q.r, s), b = [hem, Math.min(low(q, hem, .04 * q.w), top - .2 * q.h)];
+      const chain = Array.from({ length: k }, (_, j) => bone(`${base}${i + 1}-${j + 1}`, j ? `${base}${i + 1}-${j}` : parent, [0, 1].map(c => lerp(a[c], b[c], j / k)), [0, 1].map(c => lerp(a[c], b[c], (j + 1) / k))));
+      ops.push({ op: 'physics', bone: chain[0], inertia: .4, strength: 90, damping: .19 }); drapes.push({ chain, i }); return chain;
+    });
+    ops.push({ op: 'slotBone', slots: names(list), bone: parent }, { op: 'bind', slots: names(list), bones: chains.flat(), gap: round(Math.max(q.w, q.h) / 16) }, { op: 'weight', slots: names(list), bone: parent, at: [q.l, q.t].map(round), to: [q.r, q.t].map(round), r: round(.3 * q.h) });
+    told.push(`${q.name} ${n}줄`); return chains;
+  };
+
+  // ── 애니메이션 도우미 ──
+  const L = 4; // 사람의 대기와 입 움직임의 길이(초)
+  const smooth = '부드럽게', move = (name, dx, dy) => { const par = p.doc.bones.find(b => b.name === name).parent, a = -(angle[par] || 0); return [round(dx * Math.cos(a) - dy * Math.sin(a)), round(dx * Math.sin(a) + dy * Math.cos(a))]; };
+  const key = (anim, boneName, prop, list) => ({ op: 'keys', anim, bone: boneName, [prop]: list, curve: smooth });
+  const wave = (len, amp, shift = 0, n = 24) => Array.from({ length: n + 1 }, (_, i) => [round(len * i / n * 100) / 100, round(amp * Math.sin(2 * Math.PI * (i / n - shift)) * 100) / 100]);
+  const flow = (anim, boneName, prop, list) => ({ ...key(anim, boneName, prop, list), curve: '선형' }); // 물결용: '부드럽게'는 키마다 멈춰서 이어지는 흔들림이 끊겨 보인다
+  const lag = .07, late = (list, d = lag) => list.map(([s, v], i) => [i && i < list.length - 1 ? round((s + d) * 100) / 100 : s, v]); // 겹침: 한 단계 늦는 시간(30fps에서 2장). 처음과 끝 키는 그대로 둔다
+
+  // ── 눈과 입 ──
+  const flat = (name, parent, at, len) => bone(name, parent, at, [at[0] + len, at[1]]); // 오른쪽을 보는 짧은 본: 가로·세로 배율이 화면과 맞는다
+  // 눈 심기. '이목구비' 본이 먼저 있어야 한다
+  const seat = cross => { // cross: 얼굴의 십자선을 쟀다(기운 얼굴에 맞춰 돌린다)
+    const eyes = [];
+    // 눈 기울기: 두 눈 중심을 잇는 선. 눈·눈꺼풀 본을 이 방향으로 눕혀야 감을 때 속눈썹이 눈 모양을 따라 내려온다
+    const ec = ['l', 'r'].map(sd => union([...all('eyewhite', sd), ...all('irides', sd)]) || union(all('eyelash', sd))).filter(Boolean).sort((p, q) => p.cx - q.cx);
+    const th = cross ? Math.atan2(cross.눈선[1][1] - cross.눈선[0][1], cross.눈선[1][0] - cross.눈선[0][0]) : ec.length === 2 ? Math.atan2(ec[1].cy - ec[0].cy, ec[1].cx - ec[0].cx) : 0, tilt = (name, parent, at, len) => bone(name, parent, at, [at[0] + len * Math.cos(th), at[1] + len * Math.sin(th)]);
+    for (const side of ['l', 'r', '']) {
+      const white = all('eyewhite', side), iris = all('irides', side), lash = all('eyelash', side), line = all('eyeline', side), E = union([...white, ...iris]) || union(lash);
+      if (!E) continue;
+      const pre = { l: '왼', r: '오른', '': '' }[side];
+      if (cross && white.length && iris.length && lash.length && lineOf(p, white[0], lash[0], th)) { // 눈이 통째로 붙는 자리와 시선만 둔다. 감기는 모양은 속눈썹의 메시가 맡는다
+        const at = tilt(`${pre}눈자리`, '이목구비', [E.cx, E.cy], E.w / 2), look = tilt(`${pre}시선`, at, [E.cx, E.cy], E.w / 4), low = all('lower lash', side); put([...white, ...line, ...lash, ...low], at); put(iris, look);
+        eyes.push({ at, look, E, pre, fold: { white: white[0], iris: iris[0], lash: lash[0], low: low[0], angle: th, end: iris.at(-1).name } }); continue;
+      }
+      const at = flat(`${pre}눈자리`, '이목구비', [E.cx, E.cy], E.w / 2), eye = tilt(`${pre}눈`, at, [E.cx, E.cy], E.w / 2), look = flat(`${pre}시선`, eye, [E.cx, E.cy], E.w / 4), lid = tilt(`${pre}눈꺼풀`, at, [E.cx, E.t], E.w / 2); // 눈자리: 고개 돌리기가 쓰는 본. 깜빡임이 쓰는 눈·눈꺼풀과 키가 겹치지 않는다
+      put(white, eye); put(line, eye); put(iris, look); put(lash, lid);
+      const low = all('lower lash', side), under = low.length ? tilt(`${pre}아래눈꺼풀`, at, [E.cx, E.b], E.w / 2) : null; put(low, under); // 아래 속눈썹: 감을 때 조금 올라와 윗속눈썹과 만난다 // 테두리선은 눈과 함께 접히고, 속눈썹만 내려온다
+      if (white.length && iris.length) { // 눈동자는 눈 모양 안에서만 보인다. 아래는 흰자의 끝까지, 위는 속눈썹 두께의 가운데까지: 속눈썹 위로도 흰자 밖으로도 나오지 않는다
+        iris.sort((a, b) => !!a.wear - !!b.wear); iris.slice(1).forEach((q, i) => ops.push({ op: 'order', slots: q.name, above: iris[i].name })); // 반사광이 눈동자 바로 위에 있어야 같이 잘린다
+        const edge = (list, x) => { let lo = Infinity, hi = -Infinity; for (const q of list) q.each((i, j) => { if (Math.abs(i - x) <= 1.5) { lo = Math.min(lo, j); hi = Math.max(hi, j); } }); return lo <= hi && [lo, hi]; };
+        const Wh = union(white), under = [], over = [];
+        for (let i = 0; i <= 12; i++) { const x = Wh.l + Wh.w * i / 12, a = edge(white, x), b = edge(lash, x); if (a) { under.push([x, a[0] - 1]); over.unshift([x, b && b[1] > a[1] ? (a[1] + b[1]) / 2 : a[1]]); } }
+        if (under.length > 2) ops.push({ op: 'clip', slot: iris[0].name, points: [...under, ...over].map(v => v.map(round)), end: iris.at(-1).name }, { op: 'slotBone', slots: `${iris[0].name} 클리핑`, bone: eye });
+      }
+      eyes.push({ at, eye, look, lid, under, E, hide: names([...white, ...iris, ...line]) });
+    }
+    return { eyes, th };
+  };
+  const blinkEyes = ({ eyes: every, th }) => { const eyes = every.filter(e => !e.fold), fine = every.filter(e => e.fold);
+    if (fine.length) { lids(p, fine.map(e => e.fold)); const brows = fine.filter(e => p.doc.bones.some(b => b.name === `${e.pre}눈썹 본`)); // 감을 때 눈썹도 조금 내려온다. 좌우를 따로 둬서 윙크도 된다
+      p.edit([...brows.map(e => ({ op: 'keys', anim: '눈모양', bone: `${e.pre}눈썹 본`, translate: [[0, 0, round(.02 * e.E.w)], [.1, 0, 0], [1.1, 0, round(-.14 * e.E.w)]] })), { op: 'addParam', anim: '눈모양', name: '눈감기' }, { op: 'param', anim: '눈깜빡임', from: '눈모양', curve: smooth, value: [[0, .1], [1.3, .1], [1.43, 1.1], [1.5, 1.1], [1.7, .06], [1.8, .1], [3, .1]] }]); } // 빠르게 감고, 잠깐 머물고, 조금 더 떴다가 자리를 잡는다
+    if (!eyes.length) return; // 눈꺼풀이 내려오고 눈이 납작해지며 사라진다. 눈도 같이 내려가야 감기는 중간에 속눈썹 위로 비치지 않는다
+    const t = [0, 1.3, 1.39, 1.47, 1.6, 3], shut = [0, 0, 1, 1, 0, 0], blink = [];
+    const H = Math.max(...eyes.map(e => e.E.h)); // 양쪽 속눈썹이 같은 거리만큼 움직인다
+    for (const { eye, lid, under, hide } of eyes) {
+      const drop = H * (under ? .62 : .5), up = H * .12;
+      if (under) blink.push(key('눈깜빡임', under, 'translate', t.map((s, i) => [s, ...move(under, shut[i] ? -up * Math.sin(th) : 0, shut[i] ? up * Math.cos(th) : 0)])), key('눈깜빡임', under, 'scale', t.map((s, i) => [s, 1, shut[i] ? .6 : 1])));
+      blink.push(key('눈깜빡임', eye, 'scale', t.map((s, i) => [s, 1, shut[i] ? .08 : 1])), key('눈깜빡임', eye, 'translate', t.map((s, i) => [s, ...move(eye, 0, shut[i] ? -drop * .4 : 0)])), key('눈깜빡임', lid, 'translate', t.map((s, i) => [s, ...move(lid, shut[i] ? drop * Math.sin(th) : 0, shut[i] ? -drop * Math.cos(th) : 0)])), key('눈깜빡임', lid, 'scale', t.map((s, i) => [s, 1, shut[i] ? .55 : 1])));
+      if (hide.length) blink.push({ op: 'keys', anim: '눈깜빡임', slot: hide, color: t.map((s, i) => [s, 1, 1, 1, shut[i] ? 0 : 1]) });
+    }
+    p.edit(blink);
+  };
+  // 입: '입모양'의 시간이 벌어진 정도다(0초가 다문 입, 1초가 크게 벌린 입). 움직임은 그 값을 따라간다
+  const talk = (th, to = '이목구비') => {
+    const rest = M && mouth(p, lips.filter(q => q === M || /-(다문|조금|크게)$/.test(q.name)), th, to);
+    if (rest == null) { if (M) notes.push('다문 입과 벌린 입이 다 있어야 입이 움직입니다. 원본이 벌린 입이면 입-다문, 다문 입이면 입-크게를 더 뽑아 주세요'); } else {
+      notes.push(`입: ${names(lips).join(', ')}의 윤곽을 이어서 여닫습니다`);
+      const open = (anim, list) => ({ op: 'param', anim, from: '입모양', value: list, curve: smooth }), form = (anim, list) => key(anim, '입 본', 'scale', list.map(([t, x]) => [t, x, 1])); // form: 입의 너비. '오·우'는 좁고 '이'는 넓다
+      p.edit([{ op: 'addParam', anim: '입모양', name: '입벌리기', min: 0, max: 1, value: rest }]);
+      // 입움직임(대기에 겹친다): 벌린 입은 내쉴 때 다물었다가 다시 벌어지고, 다문 입은 들이쉴 때 살짝 열린다
+      p.edit(rest > .5 ? [open('입움직임', [[0, rest], [1.9, rest], [2.25, 0], [2.75, 0], [3.2, rest], [L, rest]]), form('입움직임', [[0, 1], [1.9, 1], [2.25, 1.04], [2.75, 1.04], [3.2, .98], [3.5, 1], [L, 1]])]
+        : [open('입움직임', [[0, rest], [.7, rest], [1.2, .22], [1.6, .18], [2.2, rest], [L, rest]]), form('입움직임', [[0, 1], [.7, 1], [1.2, .95], [2.2, 1], [L, 1]])]);
+      // 말하기: 두 마디를 말하고 쉰다. 소리마다 벌어지는 크기와 너비가 다르고, 말하는 중에는 거의 다물지 않는다. 벌릴 때는 빠르고 다물 때는 느리다
+      p.edit([open('말하기', [[0, 0], [.2, 0], [.33, .7], [.45, .35], [.57, .95], [.72, .12], [.83, .5], [.95, .28], [1.08, .85], [1.27, .4], [1.5, 0], [2, 0], [2.12, .45], [2.23, .15], [2.36, 1], [2.53, .3], [2.65, .6], [2.78, .08], [2.9, .75], [3.1, .5], [3.45, 0], [L, 0]]),
+        form('말하기', [[0, 1], [.2, 1], [.33, 1.03], [.45, .9], [.57, 1], [.72, .84], [.83, .86], [.95, 1.06], [1.08, 1.02], [1.5, 1], [2, 1], [2.12, 1.08], [2.23, .95], [2.36, .98], [2.53, .84], [2.65, .85], [2.9, 1.04], [3.1, 1.05], [3.45, 1], [L, 1]])]);
+    }
+  };
+
+  // ── 설계도: 사람이 아닌 그림의 모든 부위와, 사람 그림에서 도구가 모르는 부위 ──
+  const lines = plan ? plan.부위 ||= {} : {}, HOME = { handwear: '몸통', wings: '몸통', legwear: '골반', tail: '골반' }, was = new Map(), say = m => notes.push(m);
+  if (plan) for (const q of parts) { const [, tag] = q.tag === 'objects' && ALIAS.find(([r]) => r.test(q.name.split('-')[0])) || []; if (tag) { q.tag = tag; q.side = { 왼: 'l', 오: 'r' }[q.name[0]] || ''; } was.set(q, q.tag); if (lines[q.name] || HOME[q.tag] || q.tag === 'footwear') q.tag = 'objects'; }
+  for (const n of Object.keys(lines)) if (!parts.some(q => q.name === n)) say(`설계도의 '${n}'은(는) 레이어에 없어서 건너뜁니다`);
+  if (!plan && !one('face') && !['eyewhite', 'irides', 'front hair'].some(t => all(t).length)) { say('얼굴을 찾지 못해서 본을 심지 않았습니다'); return notes; }
+  const human = !plan || (all('face').length || all('front hair').length) && !parts.some(q => BEAST.test(q.name)), scene = !human && parts.some(q => q.name === '배경');
+  const byPlan = (todo, opt = {}) => { // 본이 다 심긴 뒤에 부른다
+    const at = n => p.doc.slots.findIndex(s => s.name === n), list = parts.slice().sort((a, b) => at(a.name) - at(b.name)), said = draft(list, [W, H], new Set(names(todo)), lines, { scene, ...opt }); notes.push(...said.notes);
+    const flush = (...a) => { const [o, d, t] = [ops, drapes, told].map(l => l.length), made = drape(...a); p.edit(ops.splice(o)); drapes.length = d; told.length = t; return made; };
+    return { host: said.host, bones: grow(p, list, [W, H], lines, B, { scene, drape: flush, ...opt }) };
+  };
+  // 입: 모양이 다른 그림('입-다문', '입-조금', '입-크게' …)은 '입' 슬롯 하나에 모은다. 그리는 순서를 바꾸기 전에 모은다: 첫 슬롯이 달라지면 이름도 달라진다
+  const lips = all('mouth').sort((a, b) => !!a.wear - !!b.wear), M = lips[0];
+  if (lips.length > 1) {
+    const first = p.doc.slots.find(s => names(lips).includes(s.name)).name;
+    p.edit([{ op: 'gather', slots: names(lips), ...(first !== '입' && { name: '입' }) }, { op: 'setSlot', slots: '입', att: M.name }]);
+    parts = parts.filter(q => !lips.includes(q)).concat({ ...M, name: '입' });
+  }
+  if (!human) {
+    const features = parts.filter(q => FACE.has(q.tag)), rest = parts.filter(q => !FACE.has(q.tag)); if (!rest.length) { notes.push('몸이 될 부위가 없어서 본을 심지 않았습니다'); return notes; }
+    const { host } = byPlan(rest, { L: plan.길이 ||= scene ? 8 : 4 });
+    if (features.length) { const G = union(features); flat('이목구비', p.doc.slots.find(s => s.name === host).bone, [G.cx, G.cy], G.w / 4); put(features, '이목구비'); const made = seat(); p.edit(ops); blinkEyes(made); talk(made.th); }
+    notes.push(`설계도대로 심은 본 ${p.doc.bones.length}개${scene ? '(배경)' : ''}, 애니메이션: ${Object.keys(p.doc.anims).join(', ') || '없음'}`); return notes;
+  }
+
+  parts = parts.filter(q => q.name !== '배경'); // 캐릭터와 배경은 따로 만든다. 같이 있으면 배경은 가만히 둔다
   const F = one('face') || union([...all('eyewhite'), ...all('irides'), ...all('front hair')]);
-  if (!F) { notes.push('얼굴을 찾지 못해서 본을 심지 않았습니다. 에디터에서 직접 심어 주세요'); return notes; }
   const u = F.h; // 얼굴 높이: 다른 길이의 기준
 
   // 눈코입이 얼굴 뒤로 들어가 있으면 얼굴 바로 앞으로 꺼낸다(앞뒤 추정이 틀리는 일이 있다)
@@ -42,11 +158,12 @@ function rig(p, parts, [W, H]) {
   // ── 몸의 축: 골반 → 몸통 → 목 → 머리 ──
   const N = one('neck'), T = union(fixed('topwear')), Bw = union(fixed('bottomwear')), hair = union([...all('front hair'), ...all('back hair'), ...all('headwear'), F]);
   const headAt = [F.cx, F.b + .12 * u], chest = [N ? N.cx : F.cx, N ? N.b + .3 * N.h : F.b - .35 * u];
-  const waistY = Math.min(chest[1] - .5 * u, Bw ? Bw.t - .08 * Bw.h : T ? T.b + .1 * T.h : chest[1] - 1.5 * u), hipX = Bw ? Bw.cx : T ? T.cx : chest[0];
+  const stand = plan && !Bw && !T ? parts.filter(q => was.get(q) === 'legwear' && !q.wear) : [], mean = f => stand.reduce((s, q) => s + f(q), 0) / stand.length; // 옷의 이름을 몰라도 다리가 있으면 골반은 다리 위 끝에 있다
+  const waistY = stand.length ? mean(q => q.t - .08 * q.h) + .5 * u : Math.min(chest[1] - .5 * u, Bw ? Bw.t - .08 * Bw.h : T ? T.b + .1 * T.h : chest[1] - 1.5 * u), hipX = Bw ? Bw.cx : T ? T.cx : stand.length ? mean(q => span(q, q.t - .1 * q.h, q.t).reduce((a, b) => a + b) / 2) : chest[0];
   const hip = [hipX, Bw ? Bw.t - .45 * Bw.h : waistY - .5 * u], waist = [(hipX + chest[0]) / 2, waistY];
   bone('골반', 'root', hip, waist); bone('몸통', '골반', waist, chest); bone('목', '몸통', chest, headAt); bone('머리', '목', headAt, [headAt[0], hair.t]);
   const sided = q => !!q.side; // 좌우로 나뉜 다리와 그 신발은 아래에서 본을 심는다
-  put([...all('legwear'), ...all('footwear')].filter(q => !sided(q)).concat(all('objects')), 'root');
+  put([...all('legwear'), ...all('footwear')].filter(q => !sided(q)).concat(plan ? [] : all('objects')), 'root');
   put(all('bottomwear'), '골반');
   put([...all('neck'), ...all('neckwear'), ...all('wings')], '몸통');
   if (T) ops.push({ op: 'slotBone', slots: names(fixed('topwear')), bone: '몸통' }, { op: 'bind', slots: names(fixed('topwear')), bones: ['골반', '몸통'], gap: round(Math.max(T.w, T.h) / 12) });
@@ -83,24 +200,10 @@ function rig(p, parts, [W, H]) {
     }
     return pair;
   });
-  const tails = groups('tail').map(l => limb(l, l[0].name, '골반', hip));
+  let tails = groups('tail').map(l => limb(l, l[0].name, '골반', hip));
   for (const [first] of tails) ops.push({ op: 'physics', bone: first, strength: 60, damping: .15 }); // 이 도구의 감쇠는 60분의 1초마다 없애는 비율이다. Spine 자료의 .85(남기는 비율)를 그대로 넣으면 굳어서 제자리로 오는 데 10초가 걸린다
 
   // ── 옷: 위는 몸에 붙고 아래는 늘어져 흔들린다 ──
-  const drapes = [], swings = [], droops = [], told = [];
-  const span = (q, y0, y1) => { let l = Infinity, r = -Infinity; q.each((x, y) => { if (y >= y0 && y <= y1) { l = Math.min(l, x); r = Math.max(r, x); } }); return l < r ? [l, r] : [q.l, q.r]; };
-  const low = (q, x, w) => { let v = Infinity; q.each((i, j) => { if (Math.abs(i - x) <= w) v = Math.min(v, j); }); return v < q.t ? v : q.b; };
-  const lerp = (a, b, k) => a + (b - a) * k;
-  // q를 왼쪽에서 오른쪽으로 n줄, 줄마다 k마디로 늘어뜨린다. 주름처럼 위의 폭에서 밑단의 폭으로 벌어진다. list: 같은 본을 쓸 레이어들
-  const drape = (list, q, base, parent, n, k) => {
-    const [tl, tr] = span(q, q.t - .15 * q.h, q.t), top = q.t - .04 * q.h, chains = Array.from({ length: n }, (_, i) => {
-      const s = n > 1 ? lerp(.05, .95, i / (n - 1)) : .5, a = [lerp(tl, tr, s), top], hem = lerp(q.l, q.r, s), b = [hem, Math.min(low(q, hem, .04 * q.w), top - .2 * q.h)];
-      const chain = Array.from({ length: k }, (_, j) => bone(`${base}${i + 1}-${j + 1}`, j ? `${base}${i + 1}-${j}` : parent, [0, 1].map(c => lerp(a[c], b[c], j / k)), [0, 1].map(c => lerp(a[c], b[c], (j + 1) / k))));
-      ops.push({ op: 'physics', bone: chain[0], inertia: .4, strength: 90, damping: .19 }); drapes.push({ chain, i }); return chain;
-    });
-    ops.push({ op: 'slotBone', slots: names(list), bone: parent }, { op: 'bind', slots: names(list), bones: chains.flat(), gap: round(Math.max(q.w, q.h) / 16) }, { op: 'weight', slots: names(list), bone: parent, at: [q.l, q.t].map(round), to: [q.r, q.t].map(round), r: round(.3 * q.h) });
-    told.push(`${q.name} ${n}줄`);
-  };
   const skirt = fixed('bottomwear').find(q => !q.wear);
   if (skirt) { // 바지는 흔들지 않는다: 밑단의 폭이 허리와 비슷하고 가운데가 가랑이까지 파여 있다
     const [tl, tr] = span(skirt, skirt.t - .15 * skirt.h, skirt.t), legsLow = [.25, .75].map(k => low(skirt, lerp(skirt.l, skirt.r, k), .1 * skirt.w)), crotch = Math.max(...[.4, .45, .5, .55, .6].map(k => low(skirt, lerp(skirt.l, skirt.r, k), .01 * skirt.w)));
@@ -127,28 +230,22 @@ function rig(p, parts, [W, H]) {
   if (told.length) notes.push(`흔들리는 옷: ${told.join(', ')}`);
 
   // ── 머리: 이목구비는 따로 움직일 수 있게 본을 둔다(고개 돌리기, 눈 깜빡임) ──
-  const flat = (name, parent, at, len) => bone(name, parent, at, [at[0] + len, at[1]]); // 오른쪽을 보는 짧은 본: 가로·세로 배율이 화면과 맞는다
   flat('이목구비', '머리', [F.cx, F.cy], F.w / 4);
   put(HEAD.flatMap(t => all(t)), '머리'); put(FEATURES.flatMap(t => all(t)), '이목구비');
   flat('얼굴 본', '머리', [F.cx, F.cy], F.w / 4); put(all('face'), '얼굴 본'); // 고개를 돌리면 얼굴 살도 이목구비를 따라간다
-  const eyes = [];
-  // 눈 기울기: 두 눈 중심을 잇는 선. 눈·눈꺼풀 본을 이 방향으로 눕혀야 감을 때 속눈썹이 눈 모양을 따라 내려온다
-  const ec = ['l', 'r'].map(sd => union([...all('eyewhite', sd), ...all('irides', sd)]) || union(all('eyelash', sd))).filter(Boolean).sort((p, q) => p.cx - q.cx);
-  const th = ec.length === 2 ? Math.atan2(ec[1].cy - ec[0].cy, ec[1].cx - ec[0].cx) : 0, tilt = (name, parent, at, len) => bone(name, parent, at, [at[0] + len * Math.cos(th), at[1] + len * Math.sin(th)]);
-  for (const side of ['l', 'r', '']) {
-    const white = all('eyewhite', side), iris = all('irides', side), lash = all('eyelash', side), line = all('eyeline', side), E = union([...white, ...iris]) || union(lash);
-    if (!E) continue;
-    const pre = { l: '왼', r: '오른', '': '' }[side], at = flat(`${pre}눈자리`, '이목구비', [E.cx, E.cy], E.w / 2), eye = tilt(`${pre}눈`, at, [E.cx, E.cy], E.w / 2), look = flat(`${pre}시선`, eye, [E.cx, E.cy], E.w / 4), lid = tilt(`${pre}눈꺼풀`, at, [E.cx, E.t], E.w / 2); // 눈자리: 고개 돌리기가 쓰는 본. 깜빡임이 쓰는 눈·눈꺼풀과 키가 겹치지 않는다
-    put(white, eye); put(line, eye); put(iris, look); put(lash, lid);
-    const low = all('lower lash', side), under = low.length ? tilt(`${pre}아래눈꺼풀`, at, [E.cx, E.b], E.w / 2) : null; put(low, under); // 아래 속눈썹: 감을 때 조금 올라와 윗속눈썹과 만난다 // 테두리선은 눈과 함께 접히고, 속눈썹만 내려온다
-    if (white.length && iris.length) { // 눈동자는 눈 모양 안에서만 보인다. 아래는 흰자의 끝까지, 위는 속눈썹 두께의 가운데까지: 속눈썹 위로도 흰자 밖으로도 나오지 않는다
-      iris.sort((a, b) => !!a.wear - !!b.wear); iris.slice(1).forEach((q, i) => ops.push({ op: 'order', slots: q.name, above: iris[i].name })); // 반사광이 눈동자 바로 위에 있어야 같이 잘린다
-      const edge = (list, x) => { let lo = Infinity, hi = -Infinity; for (const q of list) q.each((i, j) => { if (Math.abs(i - x) <= 1.5) { lo = Math.min(lo, j); hi = Math.max(hi, j); } }); return lo <= hi && [lo, hi]; };
-      const Wh = union(white), under = [], over = [];
-      for (let i = 0; i <= 12; i++) { const x = Wh.l + Wh.w * i / 12, a = edge(white, x), b = edge(lash, x); if (a) { under.push([x, a[0] - 1]); over.unshift([x, b && b[1] > a[1] ? (a[1] + b[1]) / 2 : a[1]]); } }
-      if (under.length > 2) ops.push({ op: 'clip', slot: iris[0].name, points: [...under, ...over].map(v => v.map(round)), end: iris.at(-1).name }, { op: 'slotBone', slots: `${iris[0].name} 클리핑`, bone: eye });
-    }
-    eyes.push({ at, eye, look, lid, under, E, hide: names([...white, ...iris, ...line]) });
+  // 십자선: 두 눈과 얼굴이 있으면 기울기와 치우침을 재서 설계도에 적는다. 적혀 있으면 그대로 쓴다
+  const both = ['r', 'l'].map(sd => all('eyewhite', sd)[0]).filter(Boolean).sort((a, b) => a.cx - b.cx), px = v => [v[0] + W / 2, H - v[1]].map(round), un = v => [v[0] - W / 2, H - v[1]];
+  if (plan && !plan.얼굴 && both.length === 2 && all('face').length) { const m = measure({ eyes: both, nose: all('nose')[0], mouth: M, face: all('face')[0], hair: all('front hair')[0] }); plan.얼굴 = { ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map(px)])), 각도: [30, 18] }; }
+  const drawn = plan?.얼굴, bad = drawn && [['눈선', 2, 2], ['중심선', 2, 4], ['머리', 2, 2], ['각도', 2, 2]].find(([k, a, b]) => !(Array.isArray(drawn[k]) && drawn[k].length >= a && drawn[k].length <= b && drawn[k].flat().every(Number.isFinite) && (k === '각도' || drawn[k].every(v => v.length === 2))));
+  if (bad) throw new Error(`설계도: 얼굴의 ${bad[0]}을(를) 읽을 수 없습니다. 이 줄을 지우면 다시 잽니다`);
+  const cross = drawn && all('face').length && Object.fromEntries(['눈선', '중심선', '머리'].map(k => [k, drawn[k].map(un)]));
+  const { eyes, th } = seat(cross), seats = []; // seats: [본, 얼굴 면에서 나온 정도(얼굴 폭 단위)]
+  if (cross) {
+    const sit = (q, name, out, more) => { seats.push([bone(name, '이목구비', [q.cx, q.cy], [q.cx + q.w / 2 * Math.cos(th), q.cy + q.w / 2 * Math.sin(th)]), out]); put(more || [q], name); };
+    for (const e of eyes) { seats.push([e.look, -.04]); const brow = all('eyebrow', { 왼: 'l', 오른: 'r', '': '' }[e.pre]); if (brow.length) { const q = brow[0], name = `${e.pre}눈썹 본`; sit(q, `${e.pre}눈썹자리`, .05); bone(name, `${e.pre}눈썹자리`, ...ends[`${e.pre}눈썹자리`]); put(brow, name); } }
+    if (all('nose').length) sit(union(all('nose')), '코 본', .08, all('nose')); if (M) sit(M, '입자리', 0, [{ name: '입' }, M].filter(q => p.doc.slots.some(s => s.name === q.name))); for (const q of all('eyewear')) sit(q, `${q.name} 자리`, .1);
+    for (const q of [...all('headwear'), ...all('ears')]) { const name = flat(`${q.name} 자리`, '머리', [q.cx, q.tag === 'ears' ? q.cy : q.b + .25 * q.h], q.w / 4); put([q], name); }
+    ops.push({ op: 'mesh', slots: names(all('face')), gap: round(F.w / 9) });
   }
   for (const q of all('earwear')) { bone(`${q.name} 본`, '머리', [q.cx, q.t], [q.cx, q.b]); put([q], `${q.name} 본`); ops.push({ op: 'physics', bone: `${q.name} 본`, strength: 80, damping: .15 }); }
 
@@ -169,25 +266,26 @@ function rig(p, parts, [W, H]) {
         const chain = pts.slice(1).map((pt, j) => bone(`${base}${no}-${j + 1}`, j ? `${base}${no}-${j}` : stem || rootBone, pts[j], pt));
         made.push(...chain); strands.push({ chain, len });
         // 긴 머리는 진자처럼 천천히 돌아온다. 아니면 고개를 조금만 돌려도 바닥에 닿은 끝이 크게 쓸린다. 마디가 짧으면 같은 관성에도 크게 돌아서 이웃한 가닥 사이가 찢어진다
-        ops.push({ op: 'physics', bone: chain[0], strength: round(clamp(50 * u / len, 10, 60)), damping: .14, inertia: round(clamp(1.5 * len / k / u, .3, .6)) });
+        ops.push({ op: 'physics', bone: chain[0], strength: round(clamp(50 * u / len, 10, 60)), damping: .14, inertia: round(clamp(1.5 * len / k / u, .3, .6) * (tag === 'front hair' ? .5 : 1)) }); // 앞머리는 이마에 붙어 있다: 고개보다 많이 늦으면 속에 있던 눈꼬리가 머리카락 위로 나온다
       }
-      of.set(q, made); ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: made, gap: round(Math.max(q.w, q.h) / 16) });
+      of.set(q, made); ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: made, gap: round(Math.max(q.w, q.h) / 16), ...(plan && { max: 320 }) });
     }
     // 덧얹은 장('앞머리-엔젤링')은 가닥을 새로 만들지 않고 밑에 있는 머리의 본을 함께 쓴다
     for (const q of every) if (!of.has(q)) ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: of.get(list.find(o => o.side === q.side) || list[0]), gap: round(Math.max(q.w, q.h) / 8) });
   };
   hairOf('front hair', '앞머리 본', F.t - .25 * u, .3); hairOf('back hair', '뒷머리 본', F.cy, .4); hairOf('side hair', '옆머리 본', F.cy, .3); // 옆머리: 몸 앞으로 늘어진 긴 가닥
-  p.edit(ops);
+  p.edit(ops); ops.length = 0;
+  // 도구가 모르는 부위(와 맡긴 팔다리)는 이제 있는 본 가운데 맞닿은 곳에 단다
+  const mine = plan ? (() => { const spine = { 골반: [hip, waist], 몸통: [waist, chest] }, lies = (q, [a, b]) => { let n = 0; const want = Array.from({ length: 9 }, (_, i) => [0, 1].map(c => a[c] + (b[c] - a[c]) * (i + .5) / 9)), hit = new Set(); q.each((x, y) => want.forEach((v, i) => { if (Math.hypot(x - v[0], y - v[1]) < .04 * u) hit.add(i); })); return hit.size / 9; };
+    const home = q => { const t = was.get(q); if (t === 'footwear') return parts.find(o => was.get(o) === 'legwear' && o.side === q.side && !o.wear)?.name; if (HOME[t]) return HOME[t]; const low = lies(q, spine.골반), up = lies(q, spine.몸통); return up > .7 || up > .5 && up >= low ? '몸통' : low > .5 ? '골반' : undefined; }; // 등뼈를 덮는 조각은 몸에 붙는다. 긴 윗옷은 골반까지 덮어도 몸통의 것이다
+    const anchor = (n, q) => n === '몸통' ? [chest[0] + (q.cx - chest[0]) * .3, chest[1]] : ends[n]?.[0];
+    return byPlan(all('objects'), { home, anchor, L, scale: hair.t - Math.min(...parts.map(q => q.b)) }); })() : { bones: {} };
+  const planted = parts.filter(q => lines[q.name]?.움직임 === '딛기'); tails = [...tails, ...parts.filter(q => was.get(q) === 'tail' && mine.bones[q.name]?.length > 1).map(q => mine.bones[q.name].slice(0, 2))];
 
   // ── 애니메이션 ──
-  const smooth = '부드럽게', move = (name, dx, dy) => { const par = p.doc.bones.find(b => b.name === name).parent, a = -(angle[par] || 0); return [round(dx * Math.cos(a) - dy * Math.sin(a)), round(dx * Math.sin(a) + dy * Math.cos(a))]; };
-  const key = (anim, boneName, prop, list) => ({ op: 'keys', anim, bone: boneName, [prop]: list, curve: smooth });
-  const wave = (len, amp, shift = 0, n = 24) => Array.from({ length: n + 1 }, (_, i) => [round(len * i / n * 100) / 100, round(amp * Math.sin(2 * Math.PI * (i / n - shift)) * 100) / 100]);
-  const flow = (anim, boneName, prop, list) => ({ ...key(anim, boneName, prop, list), curve: '선형' }); // 물결용: '부드럽게'는 키마다 멈춰서 이어지는 흔들림이 끊겨 보인다
-  const lag = .07, late = (list, d = lag) => list.map(([s, v], i) => [i && i < list.length - 1 ? round((s + d) * 100) / 100 : s, v]); // 겹침: 한 단계 늦는 시간(30fps에서 2장). 처음과 끝 키는 그대로 둔다
-  const idle = [], L = 4;
+  const idle = [];
   // 깊은 숨: 몸이 커지지 않고 상체가 위아래로 오르내린다(들이쉴 때 올라가고 내쉰 뒤 살짝 내려앉음), 골반과 상체가 반대로 기우는 S자 흔들림, 목 → 머리 순으로 늦게 따라온다
-  const standing = legs.every(([a, b]) => { const [h] = ends[a], [, f] = ends[b]; return h[1] - f[1] > Math.abs(h[0] - f[0]); }); // 앉아 있으면 골반은 바닥에 붙어 있고 상체만 움직인다
+  const standing = legs.length || !parts.some(q => was.get(q) === 'legwear' && lines[q.name]) ? legs.every(([a, b]) => { const [h] = ends[a], [, f] = ends[b]; return h[1] - f[1] > Math.abs(h[0] - f[0]); }) : planted.length > 0; // 앉아 있으면 골반은 바닥에 붙어 있고 상체만 움직인다
   idle.push(key('대기', '몸통', 'translate', [[0, 0], [L * .42, .035 * u], [L * .8, -.006 * u], [L, 0]].map(([t, y]) => [round(t * 100) / 100, ...move('몸통', 0, y)])), flow('대기', '몸통', 'rotate', wave(L, standing ? -1.9 : -.7, .16)), flow('대기', '목', 'rotate', wave(L, .7, .24)), flow('대기', '머리', 'rotate', wave(L, 1.6, .32)));
   if (standing) idle.push(flow('대기', '골반', 'rotate', wave(L, 1.5, .1)));
   if (legs.length && standing) { // 발은 그대로 두고 골반이 숨에 맞춰 살짝 내려앉고 좌우로 실린다
@@ -197,31 +295,49 @@ function rig(p, parts, [W, H]) {
       return Y - Math.sqrt(Math.max(0, long * long - X * X)); }));
     idle.push(flow('대기', '골반', 'translate', wave(L, leg * .022, .1).map(([t, x], i) => { const y = -sink * Math.sin(Math.PI * 2 * t / L) ** 2; return [t, ...move('골반', x, y - reach(x, y, tilt[i][1]))]; })));
   }
+  else if (planted.length) { const leg = Math.max(...planted.map(q => q.h)); idle.push(flow('대기', '골반', 'translate', wave(L, leg * .018, .1).map(([t, x]) => [t, ...move('골반', x, -leg * .004 * Math.sin(Math.PI * 2 * t / L) ** 2)]))); }
   arms.forEach(([a, b], i) => idle.push(flow('대기', a, 'rotate', wave(L, 2, .2 + i * .5)), flow('대기', b, 'rotate', wave(L, 1.8, .32 + i * .5))));
-  tails.forEach(([a, b]) => idle.push(flow('대기', a, 'rotate', wave(L, 6, 0)), flow('대기', b, 'rotate', wave(L, 10, .3))));
+  tails.filter(([a]) => ends[a]).forEach(([a, b]) => idle.push(flow('대기', a, 'rotate', wave(L, 6, 0)), flow('대기', b, 'rotate', wave(L, 10, .3))));
   strands.forEach(({ chain }, i) => chain.forEach((b, j) => idle.push(flow('대기', b, 'rotate', wave(L, 1.3 + 1.1 * j, .13 * i + .18 * j)))));
   // 옷: 몸이 먼저, 천은 뿌리에서 끝으로 늦게. 줄마다 조금씩 늦어서 밑단에 물결이 지나간다
   drapes.forEach(({ chain, i }) => chain.forEach((b, j) => idle.push(flow('대기', b, 'rotate', wave(L, [.75, 1.4, 2.2][j], .1 + (4 + 5 * j + 5 * i) / 120)))));
   droops.forEach((b, i) => idle.push(flow('대기', b, 'rotate', wave(L, 3, .2 + .03 * i)))); swings.forEach(({ name }, i) => idle.push(flow('대기', name, 'rotate', wave(L, 1.2, .25 + .04 * i))));
   p.edit(idle);
 
-  if (eyes.length) { // 눈꺼풀이 내려오고 눈이 납작해지며 사라진다. 눈도 같이 내려가야 감기는 중간에 속눈썹 위로 비치지 않는다
-    const t = [0, 1.3, 1.39, 1.47, 1.6, 3], shut = [0, 0, 1, 1, 0, 0], blink = [];
-    const H = Math.max(...eyes.map(e => e.E.h)); // 양쪽 속눈썹이 같은 거리만큼 움직인다
-    for (const { eye, lid, under, hide } of eyes) {
-      const drop = H * (under ? .62 : .5), up = H * .12;
-      if (under) blink.push(key('눈깜빡임', under, 'translate', t.map((s, i) => [s, ...move(under, shut[i] ? -up * Math.sin(th) : 0, shut[i] ? up * Math.cos(th) : 0)])), key('눈깜빡임', under, 'scale', t.map((s, i) => [s, 1, shut[i] ? .6 : 1])));
-      blink.push(key('눈깜빡임', eye, 'scale', t.map((s, i) => [s, 1, shut[i] ? .08 : 1])), key('눈깜빡임', eye, 'translate', t.map((s, i) => [s, ...move(eye, 0, shut[i] ? -drop * .4 : 0)])), key('눈깜빡임', lid, 'translate', t.map((s, i) => [s, ...move(lid, shut[i] ? drop * Math.sin(th) : 0, shut[i] ? -drop * Math.cos(th) : 0)])), key('눈깜빡임', lid, 'scale', t.map((s, i) => [s, 1, shut[i] ? .55 : 1])));
-      if (hide.length) blink.push({ op: 'keys', anim: '눈깜빡임', slot: hide, color: t.map((s, i) => [s, 1, 1, 1, shut[i] ? 0 : 1]) });
-    }
-    p.edit(blink);
-  }
+  blinkEyes({ eyes, th }); talk(th, cross ? '입자리' : undefined);
 
   { // 고개 돌리기: 앞에 있는 것일수록 많이 움직여서 입체처럼 보인다
     // 반대로 살짝 갔다가(예비) 돌리고, 지나쳤다 정착해 머문다. 눈이 먼저 가고 목 → 머리 → 머리카락 순으로 늦게 따라온다
     const d = F.w * .07, look = [], turn = [[0, 0], [.14, .08], [.48, -1.08], [.64, -1], [1.5, -1], [1.64, -1.06], [2.12, 1.08], [2.28, 1], [3.2, 1], [3.34, 1.06], [3.78, -.05], [4, 0]];
     const amt = v => Math.min(1, Math.abs(v)), track = (name, prop, f, delay = 0) => look.push(key('둘러보기', name, prop, late(turn, delay).map(([s, v]) => [s, ...f(v)])));
     const slide = (name, k, delay) => track(name, 'translate', v => move(name, v * d * k, 0), delay);
+    if (cross) { // 십자선에 맞춘 덩어리를 돌린다. 가로로 미는 예전 방식은 기운 얼굴에서 눈이 얼굴 가장자리로 몰린다
+      const box = volume(cross, union([...all('front hair'), ...all('back hair'), F]).t, { yaw: drawn.각도[0], pitch: drawn.각도[1] }), h = head(p, box), { form } = h, has = n => p.doc.bones.some(b => b.name === n), level = n => p.doc.slots.findIndex(s => s.name === n);
+      const under = n => p.doc.bones.reduce((on, b) => on.has(b.parent) ? on.add(b.name) : on, new Set([n])), feature = under('이목구비');
+      h.bend('얼굴 격자', '머리', p.doc.slots.filter(s => feature.has(s.bone) || s.bone === '얼굴 본').map(s => s.name), form.얼굴); // 눈, 코, 입은 얼굴과 한 격자로 휘어서 서로 어긋나지 않는다
+      for (const [n, out] of seats) h.lift(n, out);
+      for (const q of all('ears')) h.ride(`${q.name} 자리`, form.귀); for (const q of all('earwear')) h.ride(`${q.name} 본`, form.얼굴);
+      for (const q of all('headwear')) { const e = [Infinity, -Infinity, Infinity, -Infinity]; q.each((x, y) => h.flat(x, y).forEach((v, i) => { e[2 * i] = Math.min(e[2 * i], v); e[2 * i + 1] = Math.max(e[2 * i + 1], v); })); h.bend(`${q.name} 격자`, `${q.name} 자리`, [q.name], form.모자(...e)); }
+      const behind = q => level(q.name) < level(all('face')[0].name); // 얼굴 뒤에 그린 옆머리는 뒤로 묶은 머리다
+      for (const [name, n, list, f] of [['앞머리 격자', '앞머리 본', all('front hair'), form.앞머리], ['옆머리 격자', '옆머리 본', all('side hair').filter(q => !behind(q)), form.앞머리], ['묶은머리 격자', '옆머리 본', all('side hair').filter(behind), -.12], ['뒷머리 격자', '뒷머리 본', all('back hair'), form.뒷머리]]) if (has(n) && list.length) h.bend(name, n, names(list), f);
+      for (const [n, e] of Object.entries(lines)) if (e.깊이 !== undefined) { const b = mine.bones[n]?.[0]; if (!Number.isFinite(e.깊이) || !b) throw new Error(`설계도: ${n}의 깊이를 쓸 수 없습니다. 본이 있는 부위에 얼굴 폭을 1로 본 숫자로 적습니다(얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤 -0.15)`); h.ride(b, e.깊이); }
+      const far = clamp((42 - Math.abs(h.turned) * 180 / Math.PI) / drawn.각도[0], .3, 1), free = v => v * (v * box.lean > 0 ? far : 1); // 이미 돌아간 쪽으로는 덜 돈다: 정면에서 42도를 넘기면 먼 쪽 볼과 눈이 남아 있지 않다
+      const body = p.doc.slots.filter(s => ['골반', '몸통', '목'].includes(s.bone)), sheet = new Map(body.map(s => [s.name, parts.find(q => q.name === s.name)]));
+      { const neck = body.filter(s => s.bone === '목' || sheet.get(s.name)?.t > F.b + .02 * u).map(s => s.name), chin = h.flat(F.cx, F.b)[1]; // 목 위쪽은 턱을 따라가고 아래쪽은 몸에 남는다
+        if (neck.length) h.bend('목 격자', '골반', neck, { z: (a, v) => .2 * clamp((v - chin + .3) / .3, 0, 1), hold: [-9, 9] }, 9); }
+      h.params(free);
+      // 몸도 통처럼 돈다: 앞섶은 보는 쪽으로, 등 뒤의 것은 반대로 간다. 팔은 휘지 않고 자리만 옮기고, 골반 아래로 갈수록 덜 돌아서 발은 제자리에 있다
+      const trunk = union([...sheet.values()].filter(q => q && q.w > .5 * F.w));
+      if (trunk) { const half = trunk.w / 2 / box.face, b = head(p, { ...box, at: chest, w: trunk.w / 2, h: box.face, tilt: 0, lean: 0, yaw: 16 * Math.PI / 180, pitch: 0 }, '골반'), bound = new Set(body.flatMap(s => Object.keys(p.doc.skins.default[s.name]?.[s.att]?.weights || {}))), long = (chest[1] - hip[1]) / box.face, skew = (chest[0] - hip[0]) / box.face / long;
+        const front = { z: (a, v) => (.1 + .26 * Math.max(0, 1 - Math.abs((a - skew * v) / half) ** 1.5)) * clamp(1.2 + v / long, .25, 1) };
+        b.bend('몸 격자', '골반', [...sheet.keys()].filter(n => sheet.get(n)), front);
+        for (const { name: n, parent } of p.doc.bones) if (['골반', '몸통'].includes(parent) && !['몸통', '목'].includes(n) && !bound.has(n) && !/-target$/.test(n) && !legs.flat().includes(n)) b.ride(n, /꼬리|날개|망토|가방|배낭/.test(n) ? -.12 : front);
+        b.param('몸각도X'); }
+      for (const [anim, way] of [['시선X', v => [.1 * v, 0]], ['시선Y', v => [0, .06 * v]]]) p.edit([...eyes.map(e => ({ op: 'keys', anim, bone: e.look, translate: [-1, 0, 1].map((v, i) => [i, ...move(e.look, ...way(v).map(q => q * e.E.w))]) })), { op: 'addParam', anim }]);
+      const value = (param, list) => look.push({ op: 'keys', anim: '둘러보기', param, value: list.map(([s, v]) => [s, round(v / 1.08 * 1000) / 1000]), curve: smooth }), nod = [0, 0, -.2, .1, .15, 0, -.2, .1, .15, 0, -.1, 0]; // 1.08: 지나쳤다 돌아올 때가 끝까지 돌린 것이다
+      value('각도X', late(turn)); value('각도Y', late(turn).map(([s], i) => [s, nod[i]])); if (trunk) value('몸각도X', late(turn, lag * 2).map(([s, v]) => [s, .6 * v])); value('시선X', late(turn, -lag).map(([s, v]) => [s, .7 * v])); // 지나가는 동안 고개가 조금 숙여져 호를 그리고, 시선은 고개보다 먼저 간다
+      notes.push(`고개 돌리기: 얼굴이 ${round(box.tilt * 180 / Math.PI)}도 기울었고 ${Math.abs(box.lean) < .04 * box.w ? '정면을 봅니다' : `화면 ${box.lean < 0 ? '왼쪽' : '오른쪽'}으로 ${Math.round(Math.abs(h.turned) * 180 / Math.PI)}도쯤 돌아가 있습니다`}. 설계도의 '얼굴'에 적은 십자선이 그림과 맞는지 확인-십자선.png로 보세요`);
+    } else {
     slide('이목구비', 1, lag);
     if (all('face').length) slide('얼굴 본', .6, lag);
     for (const e of eyes) { // 얼굴 가장자리에 가까운 눈은 그쪽으로 덜 가고 가로로 눌린다: 눈이 얼굴 밖으로 나가지 않는다
@@ -237,7 +353,8 @@ function rig(p, parts, [W, H]) {
     if (all('back hair').length) slide('뒷머리 본', -.4, lag * 2);
     track('목', 'rotate', v => [-v * 2]); track('머리', 'rotate', v => [-v * 5], lag); // 머리 전체가 목과 함께 기운다
     if (all('face').length) track('얼굴 본', 'scale', v => [round((1 - .04 * amt(v)) * 100) / 100, 1], lag); // 돌아간 얼굴은 가로로 조금 좁아 보인다
-    if (T) { // 몸통도 조금 늦게 따라 돈다: 옷 가운데(지퍼·무늬)를 도는 쪽으로 밀고 가장자리는 두면 돌아간 것처럼 보인다. 한 장짜리라 살짝만
+    }
+    if (T && !cross) { // 몸통도 조금 늦게 따라 돈다: 옷 가운데(지퍼·무늬)를 도는 쪽으로 밀고 가장자리는 두면 돌아간 것처럼 보인다. 한 장짜리라 살짝만
       const slots = names(all('topwear').filter(q => kind(q) !== 'hang')), at = [T.cx, T.cy].map(round), r = round(T.w * .8);
       for (const { name, q } of swings) if (q.tag === 'topwear') { const d = Math.hypot(q.cx - at[0], q.t - at[1]) / r; if (d < 1) track(name, 'translate', v => move(name, v * T.w * .06 * (1 - d * d) ** 2, 0), lag * 2); } // 매달린 것은 메시가 아니라서 달린 자리만큼 본을 옮긴다
       for (const [s, v] of late(turn, lag * 2)) look.push(v ? { op: 'deform', anim: '둘러보기', slots, t: s, at, r, move: [round(v * T.w * .06), 0], curve: smooth } : { op: 'deform', anim: '둘러보기', slots, t: s, at: [0, 0], r: 0 });

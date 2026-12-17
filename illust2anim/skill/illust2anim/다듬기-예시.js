@@ -48,7 +48,7 @@ const GARTER = { 오른: [[-266, 1845], [-286, 1772], [-292, 1712]], 왼: [[253,
 for (const [s] of SIDES) if (has(`${s}다리-고리`)) { add(`${s}고리 본1`, `${s}다리1`, GARTER[s][0], GARTER[s][1]); add(`${s}고리 본2`, `${s}고리 본1`, GARTER[s][1], GARTER[s][2]); }
 for (const [s] of SIDES) { const [x, y] = center(`${s}눈동자-빛`); add(`${s}눈빛 본`, `${s}시선`, [x, y], [x + 20, y]); } // 반사광: 눈동자보다 덜 움직인다
 const SHINE = center('앞머리-엔젤링'); add('엔젤링 본', '앞머리 본', SHINE, [SHINE[0] + 60, SHINE[1]]);
-rig.push({ op: 'remove', type: 'anim', names: Object.keys(p.doc.anims) });
+rig.push({ op: 'remove', type: 'anim', names: Object.keys(p.doc.anims).filter(n => !['입모양', '말하기'].includes(n)) });
 p.edit(rig);
 
 // ══ 메시와 가중치 ══ 자동 연결은 가까운 본을 고르게 나눌 뿐이라, 옷은 어디가 붙고 어디가 늘어지는지 직접 정한다
@@ -193,4 +193,8 @@ const blinkKeys = (target, prop, f, only = SHAPE) => { for (const curve of ['부
 for (const [n, tracks] of Object.entries(blink.bones)) for (const [prop, keys] of Object.entries(tracks)) { const open = keys[0].v, shut = keys.find(k => k.t > 1.35 && k.t < 1.45).v; blinkKeys({ bone: n }, prop, k => open.map((v, i) => r2(mix(v, shut[i], k)))); }
 for (const n of Object.keys(blink.slots)) blinkKeys({ slot: n }, 'color', k => [1, 1, 1, 1 - Math.max(0, k)], [[0, 0, '부드럽게'], [3, 0, '부드럽게'], [5, 1, '부드럽게'], [7, 1, '부드럽게'], [9, 0, '부드럽게']]);
 for (const s of ['왼', '오른']) blinkKeys({ bone: `${s}시선` }, 'scale', (k, f) => f === 5 || f === 12 ? [1.04, .96] : [1, 1]); // 감기고 뜨는 충격에 눈동자가 살짝 눌린다
+
+// ── 입움직임 (트랙 3) ── '입모양'의 시간이 벌어진 정도다(0 다문 입, 1 크게 벌린 입). 벌린 입은 숨을 내쉴 때 다물고 다음 숨을 들이쉬며 다시 벌어진다. 두 번째 숨에는 반쯤만 다문다. 다물 때는 조금 넓어지고 벌릴 때는 좁아진다
+if (p.doc.anims.입모양) ops.push({ op: 'param', anim: '입움직임', from: '입모양', curve: '부드럽게', value: [[0, 1], [2.1, 1], [2.5, 0], [3.95, 0], [4.45, 1], [6.4, 1], [6.8, .45], [7.2, .5], [7.6, 1], [T, 1]] },
+  { op: 'keys', anim: '입움직임', bone: '입 본', curve: '부드럽게', scale: [[0, 1], [2.1, 1], [2.5, 1.05], [3.95, 1.05], [4.45, .97], [4.8, 1], [6.4, 1], [6.8, 1.03], [7.6, .99], [T, 1]].map(([t, v]) => [t, v, 1]) });
 console.log(p.edit(ops).join('\n')); p.save(file);

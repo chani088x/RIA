@@ -38,7 +38,7 @@ def halve(img):
 
 
 # 앞뒤 순서를 모를 때 쓰는 기본 순서(뒤 → 앞)
-ORDER = ['뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '옆머리', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '눈테두리', '아래속눈썹', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
+ORDER = ['묶은머리', '뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '옆머리', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '눈테두리', '아래속눈썹', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
 
 
 def key_out(im, model):
@@ -66,7 +66,9 @@ def key_out(im, model):
             # 부위가 원래 가진 색조(금발은 음수)를 근처 안쪽에서 재서 뺀다. 0으로 치면 배경색이 덜 빠져 테두리에 분홍빛이 남는다. 안쪽이 없는 가는 가닥은 부위 전체의 값을 쓴다
             core = (depth > 5).astype(np.float32); size = (2 * band + 1,) * 2; n = cv2.blur(core, size)
             own = np.minimum(np.where(n > .02, cv2.blur(tint * core, size) / np.maximum(n, 1e-6), np.median(tint[core > 0]) if core.any() else 0), 0) * np.clip((18 - depth) / 8, 0, 1)  # 깊은 안쪽의 흰 하이라이트를 섞인 색으로 보지 않게 가장자리에서만 쓴다
-            spill = np.clip((tint - own) / (key - own), 0, 1)
+            # 분홍 피부처럼 원래 배경색 쪽인 그림도 있다. 배경색이 닿지 못하는 깊은 안쪽에서 잰 색조까지는 섞인 것이 아니다
+            deep = cv2.dilate(np.where(depth > band, cv2.blur(tint, (5, 5)), -255).astype(np.float32), np.ones((4 * band + 1,) * 2, np.uint8)); own = np.where(deep > 0, np.minimum(deep, .5 * key), own)
+            spill = np.minimum(np.clip((tint - own) / (key - own), 0, 1), c[..., hi].min(-1) / bg[hi].min())  # 섞인 만큼은 배경의 밝은 색이 있어야 한다. 짙은 외곽선은 그 색이 거의 없으니 불투명하다
             # 배경색이 섞이면 배경에 없는 색(자홍이면 초록)이 둘레보다 줄어든다. 줄지 않았으면 섞인 것이 아니라 원래 밝은 하이라이트다. 맨 가장자리는 둘레의 가장 밝은 값과, 안쪽은 평균과 견준다
             if core.any():
                 top = cv2.dilate(np.where(core > 0, low, 0), np.ones(size, np.uint8)); mean = np.where(n > .02, cv2.blur(low * core, size) / np.maximum(n, 1e-6), top)
@@ -122,12 +124,12 @@ def gather(folder, out):
         if im.size != (W, H):
             note = f'크기 {im.size[0]}×{im.size[1]} → {W}×{H}' + (', 가로세로 비율이 달라 찌그러집니다' if abs(im.width / im.height - W / H) > .02 * W / H else '')
             im = im.resize((W, H), Image.LANCZOS)
-        rgba = drop_specks(key_out(im, model))
+        rgba = np.array(im.convert('RGBA')) if name == '배경' else drop_specks(key_out(im, model))  # '배경'은 지울 것이 없는 빈 배경 그림이다
         body, _, wear = name.partition('-')  # '왼팔-소매': 팔 위에 입히는 옷. 번호가 없으면 팔 바로 앞에 둔다
         base = re.sub(r'^(왼|오른)', '', body); base = re.sub(r'[\s\d]+$', '', base)
         pair = halve(rgba) if name in ('다리', '신발', '신발-앞') else None  # 한 장으로 왔으면 좌우로 가른다
         for name, rgba in ((('오른' + name, pair[0]), ('왼' + name, pair[1])) if pair else ((name, rgba),)):
-            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': ORDER.index('다리') - .5 if wear == '안감' else (ORDER.index(base) if base in ORDER else len(ORDER)) + (-.5 if wear.startswith('뒤') else .5 if wear else 0), 'note': note})
+            items.append({'name': name, 'rgba': rgba, 'num': int(num.group(1)) if num else None, 'rank': -1 if name == '배경' else ORDER.index('다리') - .5 if wear == '안감' else (ORDER.index(base) if base in ORDER else len(ORDER)) + (-.5 if wear.startswith('뒤') else .5 if wear else 0), 'note': note})
     fronts = {i['name'][:-2] for i in items if i['name'].endswith('신발-앞')}
     for i in items:
         if i['name'] in fronts: i['rank'] = ORDER.index('다리') - .5  # 앞자락이 따로 있으면 신발은 다리 뒤로: 다리가 신발 속으로 들어간다
@@ -135,7 +137,7 @@ def gather(folder, out):
     items.sort(key=(lambda i: i['num']) if all(i['num'] is not None for i in items) else (lambda i: i['rank']))
     psd = PSDImage.new(mode='RGBA', size=(W, H), depth=8); said = []
     # 원본이 있으면 겹쳐 보고 어긋난 부위를 알려 준다 (고치지는 않는다: 가려진 부위는 원본과 달라야 정상이라 자동으로는 구분이 안 된다)
-    body = key_out(Image.open(os.path.join(folder, origs[0])), model)[..., 3] > 128 if origs else None
+    body = key_out(Image.open(os.path.join(folder, origs[0])), model)[..., 3] > 128 if origs and all(i['name'] != '배경' for i in items) else None  # 배경 폴더는 원본 전체가 배경이라 견줄 윤곽이 없다
     if body is not None:
         near = cv2.dilate(body.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0; seen = np.zeros_like(body)
         for it in items:
@@ -144,8 +146,8 @@ def gather(folder, out):
         missing = (body & ~seen).sum() / max(body.sum(), 1)
     for i, it in enumerate(items):
         ys, xs = np.nonzero(it['rgba'][..., 3] > 8)
-        if len(xs) < 20: said.append(f"{it['name']}: 비어 있어서 뺐습니다"); continue
-        x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+        if len(xs) < 8: said.append(f"{it['name']}: 비어 있어서 뺐습니다"); continue
+        x0, x1, y0, y1 = max(0, xs.min() - 2), min(W, xs.max() + 3), max(0, ys.min() - 2), min(H, ys.max() + 3)  # 투명한 테를 두 픽셀 남긴다: 딱 맞게 자르면 휘거나 돌았을 때 가는 선의 끝이 칼로 자른 듯 보인다
         made = psd.create_pixel_layer(Image.fromarray(it['rgba'][y0:y1, x0:x1], 'RGBA'), name=f'L{i}', top=int(y0), left=int(x0), opacity=255)
         made._record.tagged_blocks.set_data(Tag.UNICODE_LAYER_NAME, it['name'])
         said.append(it['name'] + (f" ({it['note']})" if it['note'] else ''))

@@ -2,9 +2,9 @@
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
 const { Project, encodePng } = require('../bone-editor/project.js'), B = require('../bone-editor/runtime.js'), { rig } = require('./rig.js'), { check } = require('./check.js');
 const W = 200, H = 400, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'i2a-')); let p = new Project(), parts = [];
-const part = (name, tag, side, x0, y0, x1, y1, shape = () => true) => { // 화면 픽셀 범위의 네모. shape(x, y): 채울 곳(가로세로 0~1)
+const part = (name, tag, side, x0, y0, x1, y1, shape = () => true) => { // 화면 픽셀 범위의 네모. shape(x, y): 채울 곳(가로세로 0~1). 숫자를 돌려주면 그 밝기로 칠한다
   const w = x1 - x0, h = y1 - y0, f = path.join(tmp, name + '.png');
-  fs.writeFileSync(f, encodePng({ w, h, rgba: Uint8Array.from({ length: w * h * 4 }, (_, i) => shape(((i >> 2) % w + .5) / w, (Math.floor((i >> 2) / w) + .5) / h) ? 255 : 0) }));
+  fs.writeFileSync(f, encodePng({ w, h, rgba: Uint8Array.from({ length: w * h * 4 }, (_, i) => { const v = shape(((i >> 2) % w + .5) / w, (Math.floor((i >> 2) / w) + .5) / h); return v === false ? 0 : v === true || i % 4 === 3 ? 255 : v; }) }));
   p.add([f], { at: [(x0 + x1) / 2 - W / 2, H - (y0 + y1) / 2] }); parts.push({ name, tag, side, box: [x0, y0, x1, y1] });
 };
 part('뒷머리', 'back hair', '', 60, 10, 140, 200); part('왼팔', 'handwear', 'l', 130, 110, 150, 240); part('오른팔', 'handwear', 'r', 50, 110, 70, 240);
@@ -26,6 +26,13 @@ assert(at('왼다리1')[1] > at('왼다리2')[1] && bone('왼다리1').parent ==
 assert(!bone('왼팔-소매1') && d.slots.find(q => q.name === '왼팔-소매').bone === '왼팔1', '옷은 몸 부위의 본을 따라간다');
 assert.deepEqual(Object.keys(d.anims).sort(), ['눈깜빡임', '대기', '둘러보기', '인사', '점프', '갸웃'].sort()); assert(d.physics.length >= 2, '머리카락 흔들림');
 { const used = n => Object.keys(d.skins.default[n][slot(n).att].weights || {}), own = new Set([slot('앞머리').bone, ...used('앞머리')]); assert(slot('앞머리-윤기').bone === slot('앞머리').bone && used('앞머리-윤기').every(b => own.has(b)), '머리카락 위의 윤기는 제 본을 만들지 않고 그 머리카락을 따른다'); }
+{
+  // 얼굴은 윤곽까지 함께 가고 가운데가 조금 더 간다(윤곽이 남으면 얼굴이 움푹 들어가 보인다). 머리끝은 반대로 가서 뒷머리가 드러나고, 모자의 통은 좁아지지 않는다
+  const { shift, form } = require('./turn.js')({ at: [0, 0], face: 100, w: 70, h: 110, yaw: .5, pitch: .3 }), go = (x, y, f, way = [1]) => shift(x, y, way, f), front = [[0, 30], [-45, 0], [45, 0], [0, -20], [0, -60]].map(v => go(...v)[0]);
+  assert(Math.min(...front) > 8 && Math.min(...front) > .4 * Math.max(...front), `얼굴은 함께 간다 ${front}`); assert(go(0, -20)[0] > go(45, 0)[0] + 3, '코는 윤곽보다 많이 간다'); for (const x of [-35, 0, 35]) assert(go(x + 7, 0)[0] - go(x - 7, 0)[0] > -.35 * 14, '눈 자리는 심하게 눌리지 않는다');
+  assert(go(0, 100, form.뒷머리)[0] > 3 && go(0, -150, form.뒷머리)[0] < -5, '정수리는 따라가고 긴 머리끝은 반대로 간다'); { const hat = form.모자(-.8, .8, .4, 1.1), [l, m, r] = [-80, 0, 80].map(x => go(x, 70, hat)[0]); assert(Math.abs(l - r) < .5 && m > l + 8, '모자는 윤곽이 좁아지지 않고 앞의 휘장이 간다'); }
+  assert(go(40, 0, undefined, [1, 1])[1] < go(-40, 0, undefined, [1, 1])[1], '돌린 채 위를 보면 먼 쪽 눈이 덜 올라간다'); assert(go(30, 40, form.얼굴, [0]).every(v => v === 0), '정면은 그림 그대로다');
+}
 B.validate(JSON.parse(JSON.stringify(d)));
 for (const a in d.anims) { const pl = new B.Player(d); pl.play(a); for (let i = 0; i < 60; i++) { pl.update(.07); for (const n in pl.world) assert(pl.world[n].every(Number.isFinite), `${a}: ${n}`); } }
 { const pl = new B.Player(d); pl.play('눈깜빡임'); pl.update(1.43); assert(pl.pose.slots['왼흰자'].color[3] < .05, '감으면 흰자가 안 보인다'); }
@@ -55,5 +62,78 @@ const dress = (name, lower) => {
 }
 { const { bone } = dress('바지', (x, y) => Math.abs(x - .5) < .38 && (y < .35 || Math.abs(x - .5) > .06)); assert(!bone('치마 본1-1'), '바지는 흔들지 않는다'); }
 { p = new Project(); parts = []; part('얼굴', 'face', '', 75, 25, 125, 90); part('상의', 'topwear', '', 70, 105, 130, 200); for (const [s, n, x] of [['l', '왼', 102], ['r', '오른', 70]]) { part(`${n}다리`, 'legwear', s, x, 230, x + 23, 390); part(`${n}신발`, 'footwear', s, x, 330, x + 28, 398); } assert(rig(p, parts, [W, H]).some(n => /덮습니다/.test(n)), '한 장짜리 긴 신발이 다리를 덮으면 알린다'); }
+{ // ── 입: 본보기 그림들의 윤곽을 이어서 메시로 여닫는다 ──
+  const face = list => { p = new Project(); parts = []; for (const [n, ...box] of list) { part(n, 'mouth', '', ...box); if (n !== '입') parts.at(-1).wear = true; } part('얼굴', 'face', '', 75, 25, 125, 90); part('상의', 'topwear', '', 70, 105, 130, 200); return rig(p, parts, [W, H]); };
+  const all4 = [['입-크게', 92, 70, 108, 84], ['입-다문', 93, 71, 107, 73], ['입', 92, 70, 108, 80], ['입-조금', 92, 70, 108, 75]], RIG = ['입 클리핑', '입-안', '입-아랫입술', '입-윗입술'];
+  const pose = (anim, t) => { const q = new B.Player(p.doc); q.play(anim, 0, false); q.tracks[0].t = t; q.update(0); return q; }, shown = q => ['입', ...RIG].filter(n => q.pose.slots[n].att !== null);
+  const box = (q, n) => { const s = p.doc.slots.find(o => o.name === n), v = B.worldVerts(p.doc, q.setup, q.world, s, p.doc.skins.default[n][q.pose.slots[n].att], q.pose), x = v.filter((_, i) => !(i % 2)), y = v.filter((_, i) => i % 2); return [Math.min(...x) + W / 2, H - Math.max(...y), Math.max(...x) + W / 2, H - Math.min(...y)]; }, near = (a, b, d, why) => a.forEach((v, i) => assert(Math.abs(v - b[i]) < d, `${why}: ${a.map(v => v.toFixed(1))} ≠ ${b}`));
+  const said = face(all4), d = p.doc, order = d.slots.map(s => s.name); assert(said.some(n => /입, 입-크게, 입-다문, 입-조금의 윤곽/.test(n)), said.join()); assert.deepEqual(check(d), []);
+  assert.deepEqual(order.filter(n => /^입/.test(n)), ['입', ...RIG]); assert(order.indexOf('입') > order.indexOf('얼굴'), '입은 얼굴 앞에 있다');
+  assert.deepEqual(d.slots.filter(s => /^입/.test(s.name)).map(s => s.att), ['입', null, null, null, null], '움직이지 않을 때는 원본의 입이 그대로 보인다');
+  { const w = B.setupWorld(d), s = d.slots.find(s => s.name === '입'); for (const [n, l, t, r, b] of all4) { const v = B.worldVerts(d, w, w, s, d.skins.default.입[n]); assert(Math.abs(Math.min(...v.filter((_, i) => !(i % 2))) - (l - W / 2)) < .1 && Math.abs(Math.max(...v.filter((_, i) => i % 2)) - (H - t)) < .1, `${n}: 그려 둔 자리에 있다`); } }
+  let q = pose('입모양', 0); assert.deepEqual([shown(q), q.pose.slots.입.att], [['입'], '입-다문'], '다 다물면 다문 입 그림이 보인다');
+  q = pose('입모양', 1); assert.deepEqual(shown(q), RIG); near([...box(q, '입-윗입술').slice(0, 3), box(q, '입-아랫입술')[3]], [92, 70, 108, 84], .6, '크게 벌린 모양');
+  const at = d.anims.입모양.deform['입-윗입술']['입-윗입술'].map(k => k.t); assert(at.length === 4 && at[0] === 0 && at[3] === 1, '모양마다 키가 하나다'); q = pose('입모양', at[1]); near([...box(q, '입-윗입술').slice(0, 3), box(q, '입-아랫입술')[3]], [92, 70, 108, 75], 1.2, '조금 벌린 모양');
+  q = pose('입모양', .021); { const c = box(q, '입 클리핑'); assert(c[3] - c[1] < 1, '다물기 직전에는 입안이 거의 보이지 않는다'); }
+  { const low = Array.from({ length: 41 }, (_, i) => box(pose('입모양', .03 + .97 * i / 40), '입-아랫입술')[3]); low.slice(1).forEach((v, i) => assert(v >= low[i] - .01 && v - low[i] < 1, '값을 조금 올리면 입도 조금 더 벌어진다')); }
+  assert.deepEqual([pose('입움직임', 0), pose('입움직임', 2.5), pose('말하기', 0)].map(q => q.pose.slots.입.att), [null, '입-다문', '입-다문'], '벌린 입은 벌린 채 시작해 잠깐 다물고, 말하기는 다문 입에서 시작한다');
+  const break_ = value => { p.doc = structuredClone(d); p.edit([{ op: 'param', anim: '말하기', from: '입모양', value }]); return check(p.doc); };
+  assert(break_([[0, 0], [.2, 0], [.23, 1], [1, 0]]).some(s => /말하기: 입술이 한 장 사이에.*끊겨/.test(s)), '끊기는 입을 놓쳤다'); assert(break_([[0, 0], [1, 1]]).some(s => /입 모양이 바뀝니다/.test(s)));
+  for (const [x, y] of [[8, 0], [0, -9]]) { face(all4.map(([n, l, t, r, b]) => n === '입-조금' ? [n, l + x, t + y, r + x, b + y] : [n, l, t, r, b])); assert(check(p.doc).some(s => /입-조금.*자리/.test(s)), '자리가 다른 입 모양을 놓쳤다'); }
+  face(all4.map(([n, l, t, r, b]) => n === '입-크게' ? [n, l - 8, t, r + 8, b] : [n, l, t, r, b])); assert(check(p.doc).some(s => /입-크게.*너무 큽니다/.test(s)), '크기가 다른 입 모양을 놓쳤다');
+  face([['입', 99, 75, 102, 77], ['입-크게', 92, 70, 108, 82]]); assert.deepEqual([check(p.doc), shown(pose('입움직임', 0)), shown(pose('입움직임', 1.2))], [[], ['입'], RIG], '점처럼 작은 다문 입도 살짝 열린다');
+  { // 조금 벌린 입은 입안까지 어두워 선이 두껍게 재진다. 그래도 크게 벌린 입의 선보다 두꺼워지면 안 된다(이와 혀가 선으로 빨려 들어간다)
+    face([['입', 80, 73, 120, 75], ['입-조금', 80, 68, 120, 82, (x, y) => 200 - 380 * Math.min(y, 1 - y)], ['입-크게', 80, 60, 120, 92, (x, y) => Math.min(x * 40, 40 - x * 40, y * 32, 32 - y * 32) < 2 ? 20 : 220]]);
+    const thick = t => { const q = pose('입모양', t), s = p.doc.slots.find(o => o.name === '입-윗입술'), v = B.worldVerts(p.doc, q.setup, q.world, s, p.doc.skins.default[s.name][s.name], q.pose); return v[75 * 2 + 1] - v[45 * 2 + 1]; }; // 28칸의 가운데에서 선의 바깥 끝과 안쪽 끝
+    const t = p.doc.anims.입모양.deform['입-윗입술']['입-윗입술'][1].t; assert(thick(1) > .5 && thick(t) < thick(1) * 1.1, `조금 벌린 입의 선이 두껍다: ${thick(t)} / ${thick(1)}`); }
+  for (const list of [[['입', 92, 70, 108, 80]], [['입', 92, 70, 108, 80], ['입-조금', 92, 70, 108, 75]]]) assert(face(list).some(n => /다문 입과 벌린 입이 다 있어야/.test(n)) && !p.doc.anims.말하기 && p.doc.slots.find(s => s.name === '입').att === '입', '다문 입이 없으면 여닫지 않는다');
+}
+{ // ── 설계도: 괴물, 사물, 배경도 초벌을 만들고, 고친 줄대로 다시 만든다 ──
+  const make = (list, plan = {}, size = [W, H]) => { p = new Project(); parts = []; for (const [n, l, t, r, b, f, tag = 'objects', side = ''] of list) part(n, tag, side, l, t, r, b, f); const notes = rig(p, parts, size, { plan }); B.validate(JSON.parse(JSON.stringify(p.doc))); return { plan, notes, at: n => plan.부위[n]?.붙은곳, kind: n => plan.부위[n]?.움직임, d: p.doc, bad: () => check(p.doc, '대기', { plan, alpha: n => p.alpha(n) }) }; };
+  const beast = [['꼬리', 8, 170, 58, 186], ['뒷다리 왼쪽', 60, 215, 76, 380], ['앞다리 왼쪽', 122, 215, 138, 380], ['몸', 50, 150, 150, 240], ['목', 130, 100, 152, 180], ['머리', 125, 60, 190, 112], ['눈', 160, 74, 170, 84], ['뿔', 135, 30, 145, 66], ['방울', 144, 118, 156, 138], ['구슬', 20, 20, 30, 30]];
+  let r = make(beast); const first = structuredClone(r.plan);
+  assert.deepEqual(['꼬리', '뒷다리 왼쪽', '몸', '목', '머리', '눈', '뿔', '방울'].map(r.at), ['몸', '몸', null, '몸', '목', '머리', '머리', '목'], '맞닿은 곳에 붙는다');
+  assert.deepEqual(['꼬리', '뒷다리 왼쪽', '몸', '목', '눈', '뿔', '방울'].map(r.kind), ['휨', '딛기', '숨', '관절', '깜빡임', '고정', '매달림']); assert(r.d.anims.대기 && r.d.anims.눈깜빡임); assert.deepEqual(r.bad(), []);
+  { const [near, far] = first.부위.꼬리.본.length > 2 ? [first.부위.꼬리.본[0], first.부위.꼬리.본.at(-1)] : []; assert(near[0] > 45 && far[0] < 20, '꼬리의 축은 몸 쪽이다'); }
+  { const foot = first.부위['뒷다리 왼쪽'].본[0], q = new B.Player(r.d), ys = []; q.play('대기'); for (let i = 0; i < 40; i++) { q.update(.1); const v = B.worldVerts(r.d, q.setup, q.world, r.d.slots.find(s => s.name === '뒷다리 왼쪽'), r.d.skins.default['뒷다리 왼쪽']['뒷다리 왼쪽']); ys.push(Math.min(...v.filter((_, i) => i % 2))); } assert(foot[1] > 360 && Math.max(...ys) - Math.min(...ys) < 1.5, '디딘 발은 땅에 있다'); assert(!r.d.skins.default['뒷다리 왼쪽']['뒷다리 왼쪽'].weights, '다리는 휘지 않는다'); }
+  // 고친 줄은 그대로 두고, 지운 본과 지운 줄만 다시 찾는다
+  first.부위.방울.붙은곳 = '머리'; first.부위.목.본 = [[140, 170], [140, 105]]; delete first.부위.꼬리.본; delete first.부위.뿔; first.부위.꼬리.세기 = 2; const wide = Math.max(...r.d.anims.대기.bones['꼬리 본1'].rotate.map(k => Math.abs(k.v[0])));
+  r = make(beast, structuredClone(first)); assert.deepEqual([r.at('방울'), r.plan.부위.목.본, r.at('뿔'), r.plan.부위.꼬리.본.length > 1], ['머리', [[140, 170], [140, 105]], '머리', true]); assert(Math.max(...r.d.anims.대기.bones['꼬리 본1'].rotate.map(k => Math.abs(k.v[0]))) > 1.5 * wide, '세기');
+  // 떨어져 나가는 부위를 검사가 잡는다
+  { const plan = structuredClone(first); plan.부위.머리.붙은곳 = '꼬리'; plan.부위.꼬리.세기 = 6; assert(make(beast, plan).bad().some(s => /머리.*떨어집니다/.test(s)), '엉뚱한 곳에 붙은 머리를 놓쳤다'); }
+  for (const [why, edit] of [[/모르는 움직임|움직임/, p => { p.목.움직임 = '춤'; }], [/붙은곳|없는/, p => { p.목.붙은곳 = '없는부위'; }], [/돌고|돕니다|서로/, p => { p.몸.붙은곳 = '머리'; }], [/멉니다/, p => { p.목.본 = [[900, 900], [950, 950]]; }]]) { const plan = structuredClone(first); edit(plan.부위); assert.throws(() => make(beast, plan), e => /^설계도: /.test(e.message) && why.test(e.message)); }
+  // 배경: 걸린 것은 매달리고, 벽과 가구는 가만히 있다
+  r = make([['배경', 0, 0, 200, 400], ['구름', 20, 20, 70, 45], ['커튼', 10, 60, 60, 300], ['랜턴', 120, 80, 150, 140], ['냄비', 80, 270, 110, 302], ['탁자', 80, 300, 190, 380]]); assert.deepEqual(['배경', '구름', '커튼', '랜턴', '탁자'].map(r.kind), ['가만히', '떠있음', '휨', '매달림', '가만히']); assert(r.notes.some(n => /모르는 부위.*냄비/.test(n)), '이름으로 모르는 것은 모른다고 알린다'); assert.deepEqual(r.bad(), []);
+  // 사람: 얼굴과 머리카락은 예전 규칙, 나머지는 설계도. 팔다리는 휘지 않는다
+  const human = [['뒷머리', 60, 10, 140, 120, , 'back hair'], ['왼다리', 102, 230, 124, 390, , 'legwear', 'l'], ['오른다리', 76, 230, 98, 390, , 'legwear', 'r'], ['목', 90, 80, 110, 115, , 'neck'], ['제복', 70, 100, 130, 250], ['가방', 125, 210, 160, 260], ['왼팔', 126, 110, 146, 220, , 'handwear', 'l'], ['얼굴', 75, 25, 125, 90, , 'face'], ['앞머리', 70, 10, 130, 55, , 'front hair']];
+  r = make(human); assert.deepEqual([r.at('제복'), r.kind('왼다리'), r.at('왼다리'), r.at('왼팔')], ['몸통', '딛기', '골반', '몸통']); for (const n of ['왼다리', '오른다리', '왼팔', '얼굴']) assert(!r.d.skins.default[n][n].weights, `${n}: 메시로 휘지 않는다`); assert.deepEqual(r.bad(), []); assert(!r.plan.부위.앞머리, '정해진 부위는 설계도에 없다');
+  r = make([...human.filter(q => q[0] !== '왼팔'), ['왼팔 아래', 127, 155, 145, 225], ['왼팔 위', 126, 110, 146, 165]]); assert.equal(r.at('왼팔 아래'), '왼팔 위', '나눈 팔은 이어진다');
+  // 눈금은 원본 그림의 자리다
+  const a = p.render({ size: 400, box: [-W / 2, 0, W / 2, H], bones: true, grid: [W, H] }).im, b = p.render({ size: 400, box: [-W / 2, 0, W / 2, H], bones: true, grid: true }).im; assert(a.w === b.w && a.rgba.some((v, i) => v !== b.rgba[i]));
+}
+{ // ── 비대칭 얼굴: 10도 기울고 화면 왼쪽으로 돌아간 얼굴 ──
+  const near = (a, b, d, why) => a.forEach((v, i) => assert(Math.abs(v - b[i]) <= d, `${why}: ${a} / ${b}`));
+  const TH = -10 * Math.PI / 180, C = [100, 60], up = f => (x, y) => { const a = x + .5 - C[0], b = C[1] - y - .5; return f(a * Math.cos(TH) + b * Math.sin(TH), b * Math.cos(TH) - a * Math.sin(TH)); }; // f는 얼굴을 세워 놓고 본 자리(가운데가 0, 위가 +)로 모양을 정한다
+  const oval = (cx, cy, a, b) => (x, y) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 < 1, face = plan => { p = new Project(); parts = []; const put = (n, tag, side, f) => { const on = up(f), xs = [], ys = []; for (let y = 0; y < 130; y++) for (let x = 40; x < 160; x++) if (on(x, y)) { xs.push(x); ys.push(y); } const [l, t, r, b] = [Math.min(...xs), Math.min(...ys), Math.max(...xs) + 1, Math.max(...ys) + 1]; part(n, tag, side, l, t, r, b, (u, v) => on(Math.floor(l + (r - l) * u), Math.floor(t + (b - t) * v))); };
+    put('뒷머리', 'back hair', '', oval(0, 5, 37, 37)); part('제복', 'topwear', '', 70, 105, 130, 250); put('얼굴', 'face', '', oval(-3, -2, 30, 33));
+    for (const [n, sd, x] of [['오른', 'r', -20], ['왼', 'l', 8]]) { put(`${n}흰자`, 'eyewhite', sd, oval(x, 0, 8, 6)); put(`${n}눈동자`, 'irides', sd, oval(x, 0, 4, 5)); put(`${n}속눈썹`, 'eyelash', sd, (a, b) => oval(x, 0, 10.5, 8.5)(a, b) && !oval(x, -1.5, 9, 6.5)(a, b) && b > 1); }
+    put('코', 'nose', '', oval(-9, -9, 1.5, 1.5)); put('앞머리', 'front hair', '', (a, b) => oval(0, 5, 38, 38)(a, b) && b > 14); return rig(p, parts, [W, H], { plan }); };
+  const plan = {}; face(plan); const F = plan.얼굴, [[lx, ly], [rx, ry]] = F.눈선; near([Math.atan2(ly - ry, rx - lx) * 180 / Math.PI], [-10], 1.5, '두 눈꼬리를 이은 선의 기울기'); assert(F.머리[0][0] < lx && F.머리[1][0] > rx, '머리는 두 눈보다 넓다');
+  assert.deepEqual(check(p.doc), []); for (const n of ['각도X', '각도Y', '눈모양', '눈깜빡임', '둘러보기']) assert(p.doc.anims[n], n);
+  const where = (anim, t, n) => { const q = new B.Player(p.doc); q.play(anim, 0, false); q.tracks[0].t = t; q.update(0); const s = p.doc.slots.find(k => k.name === n), v = B.worldVerts(p.doc, q.setup, q.world, s, p.doc.skins.default[n][s.att], q.pose); return [0, 1].map(c => v.filter((_, i) => i % 2 === c).reduce((a, b) => a + b) * 2 / v.length); }, flat = ([x, y]) => [x * Math.cos(TH) + y * Math.sin(TH), y * Math.cos(TH) - x * Math.sin(TH)], go = (anim, t, n) => { const [a, b] = [where(anim, 1, n), where(anim, t, n)].map(flat); return [b[0] - a[0], b[1] - a[1]]; };
+  for (const n of ['왼흰자', '오른흰자', '코']) { const [l, r, u] = [go('각도X', 0, n), go('각도X', 2, n), go('각도Y', 2, n)]; assert(l[0] < -1 && r[0] > 1 && Math.abs(l[1]) < .4 && Math.abs(r[1]) < .4, `${n}: 기운 눈선을 따라 옆으로만 간다 ${l} ${r}`); assert(u[1] > 1 && Math.abs(u[0]) < .4, `${n}: 위로만 간다 ${u}`); }
+  assert(go('각도X', 2, '코')[0] > go('각도X', 2, '왼흰자')[0], '코는 얼굴보다 앞에 있다'); assert(-go('각도X', 0, '코')[0] < go('각도X', 2, '코')[0], '이미 돌아간 쪽으로는 덜 돈다');
+  { const lash = t => { const q = new B.Player(p.doc); q.play('눈모양', 0, false); q.tracks[0].t = t; q.update(0); const s = p.doc.slots.find(o => o.name === '왼속눈썹'), v = B.worldVerts(p.doc, q.setup, q.world, s, p.doc.skins.default[s.name][s.att], q.pose), y = v.filter((_, i) => i % 2); return y.reduce((a, b) => a + b) / y.length; }; assert(lash(.1) - lash(1.1) > 4, '감으면 윗속눈썹이 내려온다'); }
+  { // 파라미터: 동작에는 값만 들어가고, 비스듬히 끝까지 돌리면 보정 덕분에 진짜로 비스듬히 돌린 자리에 온다
+    const { look, head } = require('./head.js'); assert.deepEqual(p.doc.params.map(q => [q.name, q.min, q.max]), [['눈감기', -.1, 1], ['각도X', -1, 1], ['각도Y', -1, 1], ['몸각도X', -1, 1], ['시선X', -1, 1], ['시선Y', -1, 1]]); assert.equal(p.doc.corners.length, 4);
+    look(p, '대기', [[0, [0, 0]], [1, [1.2, .5]], [2, [0, 0]]]); const A = p.doc.anims.대기; assert(!A.lattices && !A.bones['코 본']); assert.deepEqual(p.doc.lattices.map(l => [l.name, l.bone]), [['얼굴 격자', '머리'], ['앞머리 격자', '앞머리 본'], ['뒷머리 격자', '뒷머리 본'], ['몸 격자', '골반']]); assert(['얼굴', '왼흰자', '왼눈동자', '왼속눈썹', '코'].every(n => p.doc.lattices[0].slots.includes(n)), '눈, 코, 입은 얼굴과 한 격자로 휜다'); assert.deepEqual(['각도X', '각도Y'].map(n => A.params[n].value.map(k => k.v[0])), [[0, 1, 0], [0, .5, 0]]);
+    const box = { at: [0, 340], face: 60, w: 35, h: 40, tilt: TH, lean: -5, yaw: .25, pitch: .15 }, { shift, form: { 얼굴: shape } } = require('./turn.js')(box), o = new Project(); o.doc = structuredClone(p.doc); o.srcs = p.srcs; Object.assign(o.doc, { anims: {}, params: [], corners: [], lattices: [] }); head(o, box).bend('얼굴 격자', '얼굴 본', ['얼굴'], shape).params();
+    const verts = way => { const q = new B.Player(o.doc); way.forEach((v, i) => q.set(['각도X', '각도Y'][i], v)); q.update(0); return B.worldVerts(o.doc, q.setup, q.world, o.doc.slots.find(k => k.name === '얼굴'), o.doc.skins.default.얼굴.얼굴, q.pose); }, rest = verts([0, 0]);
+    const off = (way, v = verts(way)) => Math.max(...rest.map((_, i) => i % 2 ? 0 : Math.hypot(...shift(rest[i], rest[i + 1], way, shape).map((d, j) => rest[i + j] + d - v[i + j]))));
+    { const q = new B.Player(p.doc), hair = v => { q.set('각도X', v); q.update(0); const s = p.doc.slots.find(k => k.name === '뒷머리'), w = B.worldVerts(p.doc, q.setup, q.world, s, p.doc.skins.default.뒷머리[s.att], q.pose), y = w.filter((_, i) => i % 2), low = Math.min(...y) + .15 * (Math.max(...y) - Math.min(...y)), xs = w.filter((_, i) => i % 2 === 0 && w[i + 1] < low); return xs.reduce((a, b) => a + b) / xs.length; }; assert(hair(1) < hair(0) - .5 && hair(-1) > hair(0) + .2, '고개를 돌리면 뒷머리 아래쪽은 반대로 간다'); }
+    for (const x of [-1, 1]) for (const y of [-1, 1]) assert(off([x, y]) < .5, `비스듬히 [${x}, ${y}]: ${off([x, y])}`); const fixed = off([.7, .7]); o.doc.corners = []; assert(off([1, 1]) > .5 && fixed < off([.7, .7]), '보정이 없으면 어긋난다'); }
+  { const { measure } = require('./head.js'), q = (l, b, r, t, ...dots) => { const at = [...dots]; for (let x = l; x <= r; x++) for (let y = b; y <= t; y++) at.push([x, y]); const [xs, ys] = [0, 1].map(i => at.map(p => p[i])); const [L, R, B2, T] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]; return { l: L, r: R, b: B2, t: T, cx: (L + R) / 2, cy: (B2 + T) / 2, each: f => at.forEach(p => f(...p)) }; }, eyes = dots => measure({ eyes: [q(0, 0, 20, 10), q(50, 0, 70, 10, ...dots)], face: q(-10, -60, 80, 40) }).눈선; near(eyes([[300, -400]]).flat(), eyes([]).flat(), 1, '눈 레이어에 남은 티끌은 눈선을 기울이지 않는다'); }
+  const mine = structuredClone(plan); mine.얼굴.중심선[0][0] += 5; face(mine); assert.equal(mine.얼굴.중심선[0][0], plan.얼굴.중심선[0][0] + 5, '고친 십자선은 그대로 쓴다'); mine.얼굴.눈선 = [[1, 2]]; assert.throws(() => face(mine), /얼굴의 눈선/);
+}
 fs.rmSync(tmp, { recursive: true });
 console.log('전부 통과', notes.join(' / '));
