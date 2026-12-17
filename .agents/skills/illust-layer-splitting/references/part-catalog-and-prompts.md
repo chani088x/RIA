@@ -6,19 +6,18 @@
 
 ## 1. 공통 프롬프트 템플릿 (`image-generator`)
 
-항상 `원본.png`를 참조 이미지로 첨부하고 `{PART}` / `{DESCRIPTION}` / `{BG_COLOR}`만 치환한다:
+항상 `원본.png`를 참조 이미지로 첨부하고 `{PART}` / `{DESCRIPTION}`만 치환한다:
 
 ```text
 Edit this illustration. Output ONLY the character's {PART}: {DESCRIPTION}.
 Rules:
 - Keep the exact same canvas size, aspect ratio, framing and scale as the input. The part must stay at exactly the same pixel position. Do not center, crop, zoom or rotate it.
-- Erase everything that is not this part and fill it with flat pure {BG_COLOR}. No gradient, no shadow, no outline glow, no text.
+- Erase everything that is not this part and leave it fully transparent. Return a real PNG with an alpha channel. Do not paint a checkerboard pattern, a white or colored backdrop, a shadow, an outline glow or any text.
 - Where this part was hidden behind something else, paint the hidden area so the part is complete, continuing the original line art, colors and shading.
 - Do not redraw or restyle the visible area. Keep the original lines and colors exactly.
 ```
 
-- `{BG_COLOR}` 기본값: `magenta #FF00FF`
-- 캐릭터에 분홍·보라 계열이 많으면: `green #00FF00` (**한 캐릭터의 모든 부위에 동일 색 통일**)
+- 나노바나나 3은 투명 PNG를 낸다. 사이트나 도구가 투명을 지우고 주면(두 번까지 다시) 그 캐릭터는 단색으로 뽑는다: 기본은 마젠타 `#FF00FF`, 분홍·보라가 많으면 초록 `#00FF00`, 모든 부위에 같은 색. 그때는 투명을 말하는 문장을 `fill it with flat pure magenta #FF00FF. No gradient, no shadow, no outline glow, no text.`로 바꾼다.
 
 ---
 

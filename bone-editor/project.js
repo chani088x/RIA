@@ -84,6 +84,11 @@ const OPS = {
   } },
   mesh: { help: '그림을 외곽선을 따라 메시로 바꾸기. {slots, gap?: 정점 간격(px), skin?}', run(E, a, P) { const list = some(pics(E, a, P)), said = Core.meshNote(list.map(c => E.outline(c, P.alpha(c.att.image), a.gap))); return `${list.length}개, 정점 ${list.reduce((n, c) => n + c.geo.uvs.length / 2, 0)}개${said && `. ${said}`}`; } },
   grid: { help: '그림을 바둑판 메시로 바꾸기(격자를 만드는 것은 lattice). {slots, cols, rows, skin?}', run(E, a, P) { return Core.meshNote(some(pics(E, a, P)).map(c => { const im = P.doc.images[c.att.image]; return E.setMesh(c, Geom.gridMesh(clamp(Math.round(a.cols || 3), 1, 30), clamp(Math.round(a.rows || 3), 1, 30), im.w, im.h)); })); } },
+  line: { help: '메시 안쪽에 선 긋기. {slots, points:[[x,y],[x,y]...], gap?: 선을 따라 넣을 정점의 간격(px), clear?: true면 그은 선을 모두 지운다, skin?}. 콧대, 눈썹, 옷깃처럼 앞뒤 깊이가 갈리는 자리를 따라 긋는다. 메시가 이 선을 따라 접히고, 선 위의 정점에 weight로 가중치를 준다. 선은 bind 앞뒤 언제나 그을 수 있고, mesh를 다시 하면 없어진다', run(E, a, P) {
+    const list = some(pics(E, a, P)); if (a.clear) { for (const { geo } of list) if (geo.lines) { delete geo.lines; E.retriangulate(geo); } if (!a.points) return; }
+    const points = (a.points || fail('points를 정해 주세요')).map(p => point(p, 'points')); if (a.gap !== undefined && !(a.gap >= 4)) fail('gap은 4 이상입니다');
+    return `선 위의 정점 ${list.map(c => E.drawLine(c, points, a.gap ?? Core.autoGap(P.doc.images[c.att.image]) / 2)).join(', ')}개`;
+  } },
   unmesh: { help: '메시를 없애고 그냥 그림으로 되돌리기. {slots, skin?}', run(E, a, P) { return Core.meshNote(some(pics(E, a, P)).map(c => E.setMesh(c, null))); } },
   bind: { help: '메시를 본들에 자동으로 연결해 휘게 하기. {slots, bones?, gap?, max?: 정점 상한(800), skin?}. bones를 안 주면 슬롯의 본과 그 아래 전부. 메시가 아니면 먼저 메시로 만든다', run(E, a, P) {
     const list = some(pics(E, a, P)), names = a.bones && match(E.namesOf('bone'), a.bones, '본');
@@ -101,10 +106,10 @@ const OPS = {
   } },
   unbind: { help: '본 연결을 없애기. {slots, skin?}', run(E, a, P) { for (const c of some(pics(E, a, P))) delete c.geo.weights; } },
   ik: { help: '본이 타깃을 향해 뻗게 하기. {bone, count?: 1|2}. 2면 부모까지 두 본(팔꿈치, 무릎). 타깃 본이 새로 생긴다', run(E, a) { bone(E, a.bone); const k = E.createIk(a.bone, a.count || 2); return `제약 '${k.name}', 타깃 본 '${k.target}'`; } },
-  follow: { help: '본이 다른 본에 붙은 것처럼 따라가게 하기. {bone, target, mix?:[회전,이동,크기]}', run(E, a) { bone(E, a.bone); bone(E, a.target); const k = E.createFollow(a.bone, a.target); if (a.mix) k.mix = a.mix; return `제약 '${k.name}'`; } },
-  physics: { help: '머리카락이나 천처럼 흔들리게 하기. {bone, inertia?(0~1), strength?, damping?(0~1), gravity?, wind?}. 이 본과 그 아래 본들', run(E, a) { bone(E, a.bone); const k = E.createPhysics(a.bone); for (const p of ['inertia', 'strength', 'damping', 'gravity', 'wind']) if (a[p] !== undefined) k[p] = alike(k[p], a[p], p); return `제약 '${k.name}': ${k.bones.join(', ')}`; } },
+  follow: { help: '본이 다른 본에 붙은 것처럼 따라가게 하기. {bone, target, mix?:[회전,이동,크기], local?}. mix는 1이면 그대로, 음수면 반대로 간다. local: true면 타깃에 붙지 않고 타깃이 스스로 움직인 만큼을 제자리에서 더한다(멀리 둔 컨트롤 본을 따라갈 때)', run(E, a) { bone(E, a.bone); bone(E, a.target); const k = E.createFollow(a.bone, a.target); for (const p of ['mix', 'local']) if (a[p] !== undefined) k[p] = alike(k[p], a[p], p); return `제약 '${k.name}'`; } },
+  physics: { help: '머리카락이나 천처럼 흔들리게 하기. {bone, inertia?(0~1), strength?, damping?(0~1), gravity?, wind?, drag?: 끌림(빨리 움직일 때 길이 100픽셀마다 뒤로 쓸리는 각도, 5쯤. 여러 가닥으로 나눈 머리카락은 관성 대신 이것을 쓴다), hang?: 매달림(기울여도 아래로 늘어지는 정도, 0.2쯤), gust?: 바람결(길이 100픽셀마다 휘는 각도, 1쯤), limit?: 본 하나가 휘는 한계 각도(0이면 없음)}. 이 본과 그 아래 본들', run(E, a) { bone(E, a.bone); const k = E.createPhysics(a.bone); for (const p of ['inertia', 'strength', 'damping', 'gravity', 'wind', 'drag', 'hang', 'gust', 'limit']) if (a[p] !== undefined) k[p] = alike(k[p], a[p], p); return `제약 '${k.name}': ${k.bones.join(', ')}`; } },
   path: { help: '이어진 본들이 곡선을 따라가게 하기. {bone}. 곡선 슬롯이 새로 생긴다', run(E, a) { bone(E, a.bone); const k = E.createPath(a.bone); return `제약 '${k.name}', 곡선 슬롯 '${k.slot}'`; } },
-  setCon: { help: '제약의 값 바꾸기. {type: ik|transform|path|physics, name, 값...}', run(E, a) { const k = E.con(match(Core.CONS, a.type, '제약 종류')[0], a.name) || fail(`제약 '${a.name}'이(가) 없습니다`); for (const p in a) if (!['type', 'name'].includes(p)) k[p] = p in k && !['bones', 'target', 'slot'].includes(p) ? alike(k[p], a[p], p) : fail(`제약에서 바꿀 수 있는 값: ${Object.keys(k).filter(q => !['name', 'bones', 'target', 'slot'].includes(q)).join(', ')}`); } },
+  setCon: { help: '제약의 값 바꾸기. {type: ik|transform|path|physics, name, 값...}', run(E, a) { const k = E.con(match(Core.CONS, a.type, '제약 종류')[0], a.name) || fail(`제약 '${a.name}'이(가) 없습니다`); if (k.target && k.mix.length === 3) k.local ??= false; for (const p in a) if (!['type', 'name'].includes(p)) k[p] = p in k && !['bones', 'target', 'slot'].includes(p) ? alike(k[p], a[p], p) : fail(`제약에서 바꿀 수 있는 값: ${Object.keys(k).filter(q => !['name', 'bones', 'target', 'slot'].includes(q)).join(', ')}`); } },
   clip: { help: '모양 안쪽만 보이게 자르기. {slot, points?:[[x,y]...], end?: 여기까지 자를 슬롯}', run(E, a, P) {
     const c = some(pics(E, { slots: a.slot }, P))[0], to = inv(setupWorld(P.doc)[c.slot.bone]), s = E.createClip(c, a.points?.map(p => apply(to, ...point(p, 'points의 점'))));
     if (a.end) P.doc.skins.default[s.name].클리핑.end = match(E.namesOf('slot'), a.end, '슬롯')[0];
@@ -502,9 +507,10 @@ class Project {
       for (let n = Math.ceil((area[0] + ox) / step) * step; n <= area[2] + ox; n += step) { const X = apply(v.m, n - ox, 0)[0]; r.line(X, 0, X, v.h, 1, [20, 40, 90, n ? .3 : .8]); r.digits(Math.round(n), X + 3, 3, 2, [20, 40, 90]); }
       for (let n = Math.ceil(ys[0] / step) * step; n <= ys[1]; n += step) { const Y = apply(v.m, 0, way * (n - oy))[1]; r.line(0, Y, v.w, Y, 1, [20, 40, 90, n ? .3 : .8]); r.digits(Math.round(n), 2, Y + 3, 2, [20, 40, 90]); }
     }
+    const color = bones && Core.boneColors(doc);
     if (bones) doc.bones.forEach((b, i) => {
-      const m = p.world[b.name], a = apply(v.m, m[4], m[5]), e = apply(v.m, ...apply(m, b.len, 0));
-      r.line(...a, ...e, 5, [255, 255, 255]); r.line(...a, ...e, 3, [200, 30, 60]); r.line(...a, a[0] + .01, a[1], 9, [255, 255, 255]); r.line(...a, a[0] + .01, a[1], 7, [200, 30, 60]);
+      const c = color[b.name], m = p.world[b.name], a = apply(v.m, m[4], m[5]), e = apply(v.m, ...apply(m, b.len, 0));
+      r.line(...a, ...e, 5, [255, 255, 255]); r.line(...a, ...e, 3, c); r.line(...a, a[0] + .01, a[1], 9, [255, 255, 255]); r.line(...a, a[0] + .01, a[1], 7, c);
       const at = [(a[0] * 2 + e[0]) / 3 + 6, (a[1] * 2 + e[1]) / 3 - 5];
       for (const [x, y] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) r.digits(i, at[0] + x, at[1] + y, 2, [255, 255, 255]);
       r.digits(i, ...at, 2, [90, 0, 20]);

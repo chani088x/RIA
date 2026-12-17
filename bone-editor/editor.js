@@ -11,7 +11,7 @@ const S = {
   more: new Set(), // sel 말고 같이 고른 슬롯들
   layers: [], // 재생할 때 위에 겹칠 애니메이션들
   look: {}, // 모양 애니메이션을 고치는 동안 미리 보는 파라미터 값. 저장하지 않는다
-  view: { x: 0, y: 100, z: 1.5 }, verts: new Set(), keys: new Set(), row: null, showBones: true,
+  view: { x: 0, y: 100, z: 1.5 }, verts: new Set(), keys: new Set(), row: null, showBones: true, live: true, // live: 재생하지 않을 때도 물리를 돌린다
   alone: false, // 본만 옮기기: 셋업에서 본을 옮겨도 그림과 자식 본은 제자리에 둔다
   soft: 0, ghost: 0, // 정점을 끌 때 같이 움직일 반경(화면 픽셀), 잔상 간격(프레임). 0이면 끔
   brush: { bone: null, r: 40, power: .3, mode: 'add' }, meshGap: null, cols: 3, rows: 3, // meshGap이 null이면 그림 크기에 맞춘다
@@ -260,7 +260,7 @@ function reparent(name, parent) {
 }
 const createIk = (name, count) => added('bone', E.createIk(name, count).target);
 const createFollow = (name, target) => added('transform', E.createFollow(name, target).name);
-function createPhysics(name) { added('physics', E.createPhysics(name).name); toast('애니메이션 모드에서 재생하면 흔들립니다'); }
+function createPhysics(name) { added('physics', E.createPhysics(name).name); toast('위쪽 본을 돌려 보면 흔들립니다'); }
 function createPath(name) { added('slot', E.createPath(name).slot, 'mesh'); toast('점을 끌면 본들이 곡선을 따라갑니다. 두 번 누르면 점이 늘어납니다'); }
 function createClip(c) { added('slot', E.createClip(c).name, 'mesh'); toast('점을 끌어 보일 부분을 정하세요. 선을 두 번 누르면 점이 늘어납니다'); }
 function createBox(c) { added('slot', E.createBox(`${c.slot.name} 판정`, c.slot.bone, E.corners(c)).name, 'mesh'); toast('점을 끌어 누를 수 있는 부분을 정하세요. 게임에서 hit(x, y)로 알아냅니다'); }

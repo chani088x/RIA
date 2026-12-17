@@ -2,7 +2,7 @@
 name: illust-layer-splitting
 description: >-
   Separates a single character illustration into clean, pixel-aligned, overpainted
-  Live2D/Spine2D-ready part layers with a chroma-key background via Nanobanana (Gemini) or GPT Image. Handles part inventory, character-perspective left/right naming,
+  Live2D/Spine2D-ready part layers on a transparent background via Nanobanana on the official Gemini site (other sites only when the user asks). Handles part inventory, character-perspective left/right naming,
   explicit Z-order numbering, mandatory per-part visual inspection, resume checkpointing,
   and i2a parts alignment verification. Use when the user asks to split an illustration into
   layers/parts, prepare assets for Live2D/Spine2D/bone2d, or resume Nanobanana layer splitting.
@@ -34,9 +34,7 @@ description: >-
 ### Step 1. 작업 폴더 준비 & 기준 이미지(`원본.png`) 확정
 1. `<캐릭터명>-parts` 폴더를 준비하고, 이미 진행 중인 `resume_plan.md`가 있으면 먼저 읽어 완료/남은 부위를 파악한다.
 2. 배경과 캐릭터는 폴더를 나눠 따로 분할한다. 캐릭터가 여럿이면 한 명에 폴더 하나다. 캐릭터 폴더에는 그 한 명만 남기고 단색 배경으로 정리한 그림을 `원본.png`로 저장한다. 크기와 자리는 원래 그림 그대로 둔다. 배경 폴더에는 빈 배경을 `배경.png`로, 움직일 물건을 하나씩 넣는다.
-3. **크로마키 배경색 결정 (전 부위 100% 통일)**:
-   - 기본: 순수 마젠타 `#FF00FF`
-   - 캐릭터에 분홍·보라 계열이 많으면: 순수 초록 `#00FF00`
+3. **배경은 투명 PNG**: 나노바나나 3은 투명 PNG를 낸다. 사이트나 도구가 투명을 지우고 주면(두 번까지 다시) 그 캐릭터는 단색으로 뽑는다: 기본은 마젠타 `#FF00FF`, 분홍·보라가 많으면 초록 `#00FF00`, 모든 부위에 같은 색.
 
 ### Step 2. 부위 목록 설계 & Z-순서 확정
 1. `원본.png`를 `read_file`로 직접 보고, [part-catalog-and-prompts.md](./references/part-catalog-and-prompts.md)를 참고해 **실제로 그림에 있는 부위만** 추린다. 입이 보이면 입 모양(원본이 벌린 입이면 `입-다문`·`입-조금`, 다문 입이면 `입-크게`·`입-조금`)도 목록에 넣는다.
@@ -44,7 +42,7 @@ description: >-
 3. 전체 계획(작업 폴더, 배경색, 캔버스 크기, 부위 목록)을 `resume_plan.md`에 기록한다.
 
 ### Step 3. 파츠 생성
-레이어는 나노바나나(`image-generator`)나 GPT Image로만 나눈다. 이미지 도구가 없으면 [나노바나나-레이어분할.md](../../../illust2anim/나노바나나-레이어분할.md)대로 웹에서 뽑는다.
+레이어는 나노바나나(`image-generator`)로만 나눈다. 기본은 Gemini 공식 사이트이고, GPT Image나 드리미나 같은 다른 곳은 사용자가 쓰라고 했을 때만 쓴다. 이미지 도구가 없으면 [나노바나나-레이어분할.md](../../../illust2anim/나노바나나-레이어분할.md)대로 웹에서 뽑는다.
 - 부위마다 `원본.png`를 첨부하고 [part-catalog-and-prompts.md](./references/part-catalog-and-prompts.md)의 프롬프트 템플릿으로 한 장씩 생성한다.
 - 입 모양만 다르다: `입.png`가 통과한 뒤 얼굴만 크게 자른 그림을 새 대화에 첨부하고, [나노바나나-레이어분할.md](../../../illust2anim/나노바나나-레이어분할.md)의 입 모양 지시문을 쓴다.
 
@@ -52,7 +50,7 @@ description: >-
 생성된 모든 파츠는 저장 직후 **`read_file`로 열어 `원본.png`와 비교**한다. 하나라도 실패하면 재생성한다(**부위당 최대 3회**):
 - [ ] **크기·비율·위치 일치**: 캔버스 크기/비율이 같고, 원본과 겹쳤을 때 픽셀이 어긋나지 않는가?
 - [ ] **다른 부위 혼입 없음**: 팔에 옷자락, 얼굴에 눈 잔존, 앞머리에 뒷머리 혼입이 없는가?
-- [ ] **배경 순색 유지**: 지정 크로마키 색(`#FF00FF` 또는 `#00FF00`) 단색이며 그림자·그라데이션·외곽선 글로우가 없는가?
+- [ ] **배경 투명**: 파일에 진짜 알파가 있는가(바둑판 무늬나 흰 바탕을 그려 넣지 않았는가)? 단색으로 뽑았으면 한 가지 색이며 그림자·그라데이션·외곽선 글로우가 없는가?
 - [ ] **가려진 영역 완성 & 화풍 유지**: 덧그린 영역이 자연스럽고 원래 보이던 영역의 선화·색이 변하지 않았는가?
 
 통과한 파츠는 즉시 `resume_plan.md`에서 완료 처리한다. (눈·눈썹·입 등 극소 부위가 3회 시도 후에도 어긋나면 건너뛰고 사용자에게 보고한다.)

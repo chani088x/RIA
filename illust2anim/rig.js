@@ -1,7 +1,7 @@
 // 나뉜 레이어(parts.json)를 보고 본을 심고, 메시와 흔들림을 넣고, 기본 애니메이션을 만든다.
 // 좌표는 뼈대 도구와 같다: 캔버스 아래 가운데가 (0, 0), y는 위쪽.
 'use strict';
-const { mouth } = require('./mouth.js'), { draft, grow, FACE } = require('./tree.js'), { ranges } = require('./range.js'), { lids, lineOf, gaze } = require('./eyes.js'), { measure, volume, head } = require('./head.js'), B = require('../bone-editor/runtime.js');
+const { mouth } = require('./mouth.js'), { split } = require('./locks.js'), { joints, draft, grow, FACE } = require('./tree.js'), { ranges } = require('./range.js'), { lids, lineOf, gaze } = require('./eyes.js'), { measure, volume, head } = require('./head.js'), B = require('../bone-editor/runtime.js');
 
 const HEAD = ['face', 'ears', 'headwear'], FEATURES = ['nose', 'mouth', 'eyewear', 'eyebrow'], EYE = ['eyewhite', 'irides', 'eyelash'];
 // 레이어 이름의 '-' 뒤가 이런 말이면 몸에 붙지 않고 따로 흔들린다
@@ -12,20 +12,22 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), round = v => Math.round(
 const ALIAS = [[/땋은|묶은|꽁지|양갈래|포니/, 'side hair'], [/모자|헬멧|왕관/, 'headwear'], [/치마|바지|스커트/, 'bottomwear'], [/셔츠|재킷|코트|조끼|드레스|원피스/, 'topwear']];
 const BEAST = /앞다리|뒷다리|앞발|뒷발/; // 네발짐승은 얼굴이 있어도 사람처럼 골반 위에 세우지 않는다
 
-// plan: 설계도({ 부위: { 이름: { 붙은곳, 본, 움직임, 세기 } } }). 적힌 부위는 설계도대로 하고, 도구가 모르는 부위는 이 자리에서 채워 넣는다
+// plan: 설계도({ 부위: { 이름: { 붙은곳, 본, 움직임, 세기 } }, 관절: { 본 이름: { 붙은곳, 본, 자식, 그림 } }, 가닥: { 머리카락 그림: [길, …] }, 앞뒤: { 머리카락 그림: [뒤에서 앞으로 적은 가닥 번호] }, 가닥칠: { 머리카락 그림: { 가닥 번호: [덧그린 길, …] } }, 갈래: { 머리카락 그림: { 가닥 번호: 달릴 가닥 번호 } } }). 적힌 부위는 설계도대로 하고, 도구가 모르는 부위는 이 자리에서 채워 넣는다
 // 사람의 팔, 다리, 신발, 꼬리, 날개도 설계도가 맡는다(팔다리가 휘지 않는다). plan을 주지 않으면 예전 초벌 그대로다: 그 본 이름에 기대는 옛 다듬기.js가 있다
 function rig(p, parts, [W, H], { plan } = {}) {
   ranges(plan); // 잘못 적은 범위는 만들기 전에 알린다
   const notes = [], ops = [], ends = {}, angle = { root: 0 }; // angle: 본이 화면에서 향하는 각도(라디안)
   // 레이어마다 화면 좌표의 범위와, 불투명한 점을 훑는 함수
-  for (const q of parts) {
+  const fit = q => {
     const [x0, y0, x1, y1] = q.box;
     Object.assign(q, { l: x0 - W / 2, r: x1 - W / 2, t: H - y0, b: H - y1, w: x1 - x0, h: y1 - y0, cx: (x0 + x1) / 2 - W / 2, cy: H - (y0 + y1) / 2 });
     q.each = f => { // f(x, y): 불투명한 점마다. 큰 그림은 건너뛰며 본다
       const im = p.doc.images[q.name], a = q.alpha ||= p.alpha(q.name), step = Math.max(1, Math.round(Math.max(im.w, im.h) / 300));
       for (let j = 0; j < im.h; j += step) for (let i = 0; i < im.w; i += step) if (a[j * im.w + i] > 100) f(q.l + (i + .5) * q.w / im.w, q.t - (j + .5) * q.h / im.h);
     };
-  }
+    return q;
+  };
+  parts.forEach(fit);
   const all = (tag, side) => parts.filter(q => q.tag === tag && (side === undefined || q.side === side));
   const union = list => list.length ? (b => ({ ...b, w: b.r - b.l, h: b.t - b.b, cx: (b.l + b.r) / 2, cy: (b.t + b.b) / 2 }))({ l: Math.min(...list.map(q => q.l)), r: Math.max(...list.map(q => q.r)), t: Math.max(...list.map(q => q.t)), b: Math.min(...list.map(q => q.b)) }) : null;
   const kind = q => { const n = q.wear && ['topwear', 'bottomwear', 'legwear', 'handwear', 'neckwear'].includes(q.tag) ? q.name.split('-')[1] || '' : ''; return HANG.test(n) ? 'hang' : SOFT.test(n) ? 'soft' : ''; };
@@ -37,6 +39,8 @@ function rig(p, parts, [W, H], { plan } = {}) {
   const mid = (q, x0, x1, y0, y1) => { let n = 0, sx = 0, sy = 0; q.each((x, y) => { if (x >= x0 && x < x1 && y >= y0 && y < y1) { n++; sx += x; sy += y; } }); return n ? [sx / n, sy / n] : null; };
 
   // ── 옷과 천: 위는 몸에 붙고 아래는 늘어져 흔들린다 ──
+  // 매달림, 바람결, 한계: 길이 long 안에서 기울기의 droop배만큼(지수) 아래로 늘어지고, 바람에 sway도까지 휘고, 빨리 움직이면 sweep도까지 뒤로 쓸린다. 그림이 커도 작아도 같은 모양이 된다
+  const air = (long, droop, sway, limit, sweep = 0) => ({ ...(sweep && { drag: Math.round(1e5 * sweep / long) / 1e3 }), hang: Math.round(1e5 * droop / long) / 1e3, gust: Math.round(1e5 * sway / long) / 1e3, limit });
   const drapes = [], swings = [], droops = [], told = [];
   const span = (q, y0, y1) => { let l = Infinity, r = -Infinity; q.each((x, y) => { if (y >= y0 && y <= y1) { l = Math.min(l, x); r = Math.max(r, x); } }); return l < r ? [l, r] : [q.l, q.r]; };
   const low = (q, x, w) => { let v = Infinity; q.each((i, j) => { if (Math.abs(i - x) <= w) v = Math.min(v, j); }); return v < q.t ? v : q.b; };
@@ -46,7 +50,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
     const [tl, tr] = span(q, q.t - .15 * q.h, q.t), top = q.t - .04 * q.h, chains = Array.from({ length: n }, (_, i) => {
       const s = n > 1 ? lerp(.05, .95, i / (n - 1)) : .5, a = [lerp(tl, tr, s), top], hem = lerp(q.l, q.r, s), b = [hem, Math.min(low(q, hem, .04 * q.w), top - .2 * q.h)];
       const chain = Array.from({ length: k }, (_, j) => bone(`${base}${i + 1}-${j + 1}`, j ? `${base}${i + 1}-${j}` : parent, [0, 1].map(c => lerp(a[c], b[c], j / k)), [0, 1].map(c => lerp(a[c], b[c], (j + 1) / k))));
-      ops.push({ op: 'physics', bone: chain[0], inertia: .4, strength: 90, damping: .19 }); drapes.push({ chain, i }); return chain;
+      ops.push({ op: 'physics', bone: chain[0], inertia: .4, strength: 90, damping: .13, ...air(Math.hypot(b[0] - a[0], b[1] - a[1]), .6, 0, 14) }); drapes.push({ chain, i }); return chain;
     });
     ops.push({ op: 'slotBone', slots: names(list), bone: parent }, { op: 'bind', slots: names(list), bones: chains.flat(), gap: round(Math.max(q.w, q.h) / 16) }, { op: 'weight', slots: names(list), bone: parent, at: [q.l, q.t].map(round), to: [q.r, q.t].map(round), r: round(.3 * q.h) });
     told.push(`${q.name} ${n}줄`); return chains;
@@ -127,6 +131,14 @@ function rig(p, parts, [W, H], { plan } = {}) {
   for (const n of Object.keys(lines)) if (!parts.some(q => q.name === n)) say(`설계도의 '${n}'은(는) 레이어에 없어서 건너뜁니다`);
   if (!plan && !one('face') && !['eyewhite', 'irides', 'front hair'].some(t => all(t).length)) { say('얼굴을 찾지 못해서 본을 심지 않았습니다'); return notes; }
   const human = !plan || (all('face').length || all('front hair').length) && !parts.some(q => BEAST.test(q.name)), scene = !human && parts.some(q => q.name === '배경');
+  const lineOk = l => Array.isArray(l) && l.length > 1 && l.every((v, i) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) && !(i && v[0] === l[i - 1][0] && v[1] === l[i - 1][1]));
+  for (const [n, list] of Object.entries(plan?.가닥 || {})) { // 가닥: 그림마다 길의 목록, 길은 점 [x, y]가 둘 이상
+    if (!human || !['front hair', 'back hair', 'side hair'].some(t => all(t).some(q => q.name === n && !q.wear))) throw new Error(`설계도: 가닥의 '${n}'은(는) 사람의 머리카락 그림이 아닙니다`);
+    if (!Array.isArray(list) || !list.length || !list.every(lineOk)) throw new Error(`설계도: 가닥의 '${n}'에는 길마다 서로 다른 점을 뿌리부터 둘 이상 [[x, y], [x, y], …]로 적습니다`);
+  }
+  for (const [n, marks] of Object.entries(plan?.가닥칠 || {})) if (!Object.entries(marks || {}).every(([k, l]) => plan.가닥?.[n]?.[k - 1] && Array.isArray(l) && l.every(lineOk))) throw new Error(`설계도: 가닥칠의 '${n}'에는 { "가닥 번호": [길, …] }로 적습니다. 번호는 가닥에 있어야 합니다`);
+  for (const [n, to] of Object.entries(plan?.갈래 || {})) for (const [k, v] of Object.entries(to || {})) if (!plan.가닥?.[n]?.[k - 1] || !Number.isInteger(v) || v < 1 || v >= +k) throw new Error(`설계도: 갈래의 '${n}'에는 { "가닥 번호": 달릴 가닥 번호 }로 적습니다. 달릴 가닥은 가닥에 먼저 적은 것이어야 합니다`);
+  for (const [n, list] of Object.entries(plan?.앞뒤 || {})) { const want = plan.가닥?.[n]?.map((_, i) => i + 1); if (!want || !Array.isArray(list) || [...list].sort((a, b) => a - b).join() !== want.join()) throw new Error(`설계도: 앞뒤의 '${n}'에는 가닥의 번호를 뒤에서 앞으로 빠짐없이 한 번씩 적습니다(${want ? `1~${want.length}` : '가닥에 없는 그림입니다'})`); }
   const byPlan = (todo, opt = {}) => { // 본이 다 심긴 뒤에 부른다
     const at = n => p.doc.slots.findIndex(s => s.name === n), list = parts.slice().sort((a, b) => at(a.name) - at(b.name)), said = draft(list, [W, H], new Set(names(todo)), lines, { scene, ...opt }); notes.push(...said.notes);
     const flush = (...a) => { const [o, d, t] = [ops, drapes, told].map(l => l.length), made = drape(...a); p.edit(ops.splice(o)); drapes.length = d; told.length = t; return made; };
@@ -141,7 +153,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
   }
   if (!human) {
     const features = parts.filter(q => FACE.has(q.tag)), rest = parts.filter(q => !FACE.has(q.tag)); if (!rest.length) { notes.push('몸이 될 부위가 없어서 본을 심지 않았습니다'); return notes; }
-    const { host } = byPlan(rest, { L: plan.길이 ||= scene ? 8 : 4 });
+    joints(p, plan.관절, v => [v[0] - W / 2, H - v[1]]); const { host } = byPlan(rest, { L: plan.길이 ||= scene ? 8 : 4 });
     if (features.length) { const G = union(features); flat('이목구비', p.doc.slots.find(s => s.name === host).bone, [G.cx, G.cy], G.w / 4); put(features, '이목구비'); const made = seat(); p.edit(ops); blinkEyes(made); talk(made.th); }
     notes.push(`설계도대로 심은 본 ${p.doc.bones.length}개${scene ? '(배경)' : ''}, 애니메이션: ${Object.keys(p.doc.anims).join(', ') || '없음'}`); return notes;
   }
@@ -217,7 +229,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
     const parent = near || (q.tag === 'bottomwear' ? '골반' : '몸통');
     if (kind(q) !== 'hang') { drape([q], q, `${q.name} 본`, parent, clamp(Math.round(q.w / (.55 * u)), /깃/.test(q.name) ? 2 : 1, 5), clamp(Math.round(q.h / (.45 * u)), 1, 3)); continue; }
     const [tl, tr] = span(q, q.t - .12 * q.h, q.t), [bl, br] = span(q, q.b, q.b + .12 * q.h), name = bone(`${q.name} 본`, parent, [(tl + tr) / 2, q.t], [(bl + br) / 2, q.b]);
-    put([q], name); ops.push({ op: 'physics', bone: name, inertia: .7, strength: 70, damping: .18 }); swings.push({ name, q }); told.push(q.name);
+    put([q], name); ops.push({ op: 'physics', bone: name, inertia: .7, strength: 70, damping: .12, ...air(q.h, 1, 0, 25) }); swings.push({ name, q }); told.push(q.name);
   }
   // 소매: 팔보다 아래로 늘어진 자루가 있으면 그곳만 한 박자 늦게 흔들린다
   for (const l of groups('handwear')) { const pair = arms.find(([n]) => n === `${l[0].name}1`), q = l.find(o => /소매/.test(o.name)) || l[0], pts = [ends[pair[0]][0], ends[pair[0]][1], ends[pair[1]][1]];
@@ -227,7 +239,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
     const top = list => list.sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(list.length * .04)), far = top(under), deep = far.at(-1)?.[0] || 0;
     if (deep - (top(above).at(-1)?.[0] || 0) < .12 * u) continue;
     const at = [1, 2].map(c => far.reduce((s, v) => s + v[c], 0) / far.length), name = bone(`${l[0].name} 소매 본`, pair[far[0][3]], [at[0], at[1] + .7 * deep], at);
-    ops.push({ op: 'physics', bone: name, inertia: .6, strength: 45, damping: .15 }, { op: 'weight', slots: q.name, bone: name, at: at.map(round), r: round(.9 * deep), value: .85 }); droops.push(name); told.push(`${q.name} 늘어진 곳`);
+    ops.push({ op: 'physics', bone: name, inertia: .6, strength: 45, damping: .12, ...air(deep, .7, 0, 20) }, { op: 'weight', slots: q.name, bone: name, at: at.map(round), r: round(.9 * deep), value: .85 }); droops.push(name); told.push(`${q.name} 늘어진 곳`);
   }
   if (told.length) notes.push(`흔들리는 옷: ${told.join(', ')}`);
 
@@ -250,13 +262,22 @@ function rig(p, parts, [W, H], { plan } = {}) {
     for (const q of [...all('headwear'), ...all('ears')]) { const name = flat(`${q.name} 자리`, '머리', [q.cx, q.tag === 'ears' ? q.cy : q.b + .25 * q.h], q.w / 4); put([q], name); }
     ops.push({ op: 'mesh', slots: names(all('face')), gap: round(F.w / 9) });
   }
-  for (const q of all('earwear')) { bone(`${q.name} 본`, '머리', [q.cx, q.t], [q.cx, q.b]); put([q], `${q.name} 본`); ops.push({ op: 'physics', bone: `${q.name} 본`, strength: 80, damping: .15 }); }
+  for (const q of all('earwear')) { bone(`${q.name} 본`, '머리', [q.cx, q.t], [q.cx, q.b]); put([q], `${q.name} 본`); ops.push({ op: 'physics', bone: `${q.name} 본`, strength: 80, damping: .08, ...air(q.h, 1.5, 4, 30) }); }
 
   // ── 머리카락: 가닥마다 아래로 내려가는 본을 잇고 흔들리게 한다 ──
-  const strands = [];
+  const HAIR = { 'front hair': [.4, 4, 8, 9], 'back hair': [1.2, 12, 10, 80], 'side hair': [1.5, 20, 12, 130] }; // [늘어짐, 바람에 휘는 각도, 본 하나의 한계, 끌림]. 관성은 마디가 짧을수록 크게 돌아서 이웃한 가닥이 벌어지므로 쓰지 않는다
+  const locked = new Set(); // locked: 설계도의 길로 나눈 가닥
   const hairOf = (tag, base, top, count) => {
     const every = all(tag), list = every.filter(q => !q.wear || !every.some(o => !o.wear)), of = new Map(), rootBone = list.length && bone(base, '머리', [F.cx, F.cy], [F.cx, hair.t]); let no = 0; // 레이어가 여러 장이어도 뿌리 본은 하나
     for (const q of list) {
+      const drawnLocks = plan?.가닥?.[q.name]; if (drawnLocks) { // 그림을 보고 적은 덩어리의 흐름. 본이 그 길을 그대로 따라간다
+        const own = [], size = drawnLocks.map(l => l.slice(1).reduce((s, v, i) => s + Math.hypot(v[0] - l[i][0], v[1] - l[i][1]), 0)), long = Math.max(...size); for (const line of drawnLocks) { const pts = line.map(un), a = pts[0], d = (v, w) => Math.hypot(v[0] - w[0], v[1] - w[1]); const on = own[plan.갈래?.[q.name]?.[own.length + 1] - 1]; const twin = own.find(o => d(o.pts[0], a) < .1 * F.w); let parent = twin && !on ? twin.parent : rootBone, best = on ? Infinity : .08 * F.w; // 나란히 갈라진 가닥은 먼저 적은 가닥과 같은 데 달린다
+          if (on || !twin) for (const o of on ? [on] : own) o.chain.forEach((b, i) => { const [s, e] = [o.pts[i], o.pts[i + 1]], t = clamp(((a[0] - s[0]) * (e[0] - s[0]) + (a[1] - s[1]) * (e[1] - s[1])) / d(s, e) ** 2, 0, 1), far = d(a, [s[0] + t * (e[0] - s[0]), s[1] + t * (e[1] - s[1])]); if (far < best) { best = far; parent = b; } }); // 첫 점이 다른 가닥 위에 있으면 거기서 갈라져 나온다
+          no++; const chain = pts.slice(1).map((pt, j) => bone(`${base}${no}-${j + 1}`, j ? `${base}${no}-${j}` : parent, pts[j], pt)), len = pts.slice(1).reduce((s, v, i) => s + d(v, pts[i]), 0); own.push({ pts, chain, parent, limb: parent !== rootBone });
+          ops.push({ op: 'physics', bone: chain[0], strength: round(clamp(50 * u / long, 10, 60)), damping: .08, ...air(long, ...HAIR[tag]), inertia: 0 }); } // 한 그림의 가닥은 같은 빠르기로 흔들리고 길이가 같은 만큼 같이 휜다. 저마다 다르면 이웃한 가닥이 벌어진다
+        const base1 = tag === 'side hair' ? [rootBone] : [], cuts = split(p, q, drawnLocks, plan.앞뒤?.[q.name], plan.가닥칠?.[q.name]).map(fit); parts.splice(parts.indexOf(q), 1, ...cuts); cuts.forEach(c => locked.add(c)); of.set(q, [...base1, ...own.flatMap(o => o.chain)]); // 가닥마다 그림도 메시도 따로: 한 가닥의 본은 그 가닥만 움직인다
+        cuts.forEach((c, k) => ops.push({ op: 'slotBone', slots: c.name, bone: rootBone }, { op: 'bind', slots: c.name, bones: [...own[k].limb ? [] : base1, ...own[k].chain], gap: round(Math.max(c.w, c.h) / 20), max: 120 })); continue;
+      }
       const lock = tag === 'side hair' && q.side, made = [rootBone], n = lock ? 1 : clamp(Math.round(q.w / (F.w * count)), 2, 5); // 좌우로 나뉜 옆머리는 한 장이 한 가닥이다
       for (let i = 0; i < n; i++) {
         const x0 = q.l + q.w * i / n, x1 = q.l + q.w * (i + 1) / n; let low = Infinity;
@@ -267,9 +288,9 @@ function rig(p, parts, [W, H], { plan } = {}) {
         no++; const stem = lock && bone(`${base}${no}-0`, rootBone, mid(q, q.l, q.r, q.t - .15 * q.h, q.t + 1) || pts[0], pts[0]); // 이마 위쪽 뿌리는 머리에 붙어 있다
         if (stem) made.push(stem);
         const chain = pts.slice(1).map((pt, j) => bone(`${base}${no}-${j + 1}`, j ? `${base}${no}-${j}` : stem || rootBone, pts[j], pt));
-        made.push(...chain); strands.push({ chain, len });
+        made.push(...chain);
         // 긴 머리는 진자처럼 천천히 돌아온다. 아니면 고개를 조금만 돌려도 바닥에 닿은 끝이 크게 쓸린다. 마디가 짧으면 같은 관성에도 크게 돌아서 이웃한 가닥 사이가 찢어진다
-        ops.push({ op: 'physics', bone: chain[0], strength: round(clamp(50 * u / len, 10, 60)), damping: .14, inertia: round(clamp(1.5 * len / k / u, .3, .6) * (tag === 'front hair' ? .5 : 1)) }); // 앞머리는 이마에 붙어 있다: 고개보다 많이 늦으면 속에 있던 눈꼬리가 머리카락 위로 나온다
+        ops.push({ op: 'physics', bone: chain[0], strength: round(clamp(50 * u / len, 10, 60)), damping: .08, ...air(len, ...HAIR[tag]), inertia: 0 }); // 앞머리는 이마에 붙어 있다: 고개보다 많이 늦으면 속에 있던 눈꼬리가 머리카락 위로 나온다
       }
       of.set(q, made); ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: made, gap: round(Math.max(q.w, q.h) / 16), ...(plan && { max: 320 }) });
     }
@@ -277,7 +298,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
     for (const q of every) if (!of.has(q)) ops.push({ op: 'slotBone', slots: q.name, bone: rootBone }, { op: 'bind', slots: q.name, bones: of.get(list.find(o => o.side === q.side) || list[0]), gap: round(Math.max(q.w, q.h) / 8) });
   };
   hairOf('front hair', '앞머리 본', F.t - .25 * u, .3); hairOf('back hair', '뒷머리 본', F.cy, .4); hairOf('side hair', '옆머리 본', F.cy, .3); // 옆머리: 몸 앞으로 늘어진 긴 가닥
-  p.edit(ops); ops.length = 0;
+  p.edit(ops); ops.length = 0; const spineMore = joints(p, plan?.관절, un); for (const [n, v] of Object.entries(spineMore)) { ends[n] = v; angle[n] = Math.atan2(v[1][1] - v[0][1], v[1][0] - v[0][0]); }
   // 도구가 모르는 부위(와 맡긴 팔다리)는 이제 있는 본 가운데 맞닿은 곳에 단다
   const mine = plan ? (() => { const spine = { 골반: [hip, waist], 몸통: [waist, chest] }, lies = (q, [a, b]) => { let n = 0; const want = Array.from({ length: 9 }, (_, i) => [0, 1].map(c => a[c] + (b[c] - a[c]) * (i + .5) / 9)), hit = new Set(); q.each((x, y) => want.forEach((v, i) => { if (Math.hypot(x - v[0], y - v[1]) < .04 * u) hit.add(i); })); return hit.size / 9; };
     const home = q => { const t = was.get(q); if (t === 'footwear') return parts.find(o => was.get(o) === 'legwear' && o.side === q.side && !o.wear)?.name; if (HOME[t]) return HOME[t]; const low = lies(q, spine.골반), up = lies(q, spine.몸통); return up > .7 || up > .5 && up >= low ? '몸통' : low > .5 ? '골반' : undefined; }; // 등뼈를 덮는 조각은 몸에 붙는다. 긴 윗옷은 골반까지 덮어도 몸통의 것이다
@@ -302,7 +323,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
   else if (planted.length) { const leg = Math.max(...planted.map(q => q.h)); idle.push(flow('대기', '골반', 'translate', wave(L, leg * .018, .1).map(([t, x]) => [t, ...move('골반', x, -leg * .004 * Math.sin(Math.PI * 2 * t / L) ** 2)]))); }
   arms.forEach(([a, b], i) => idle.push(flow('대기', a, 'rotate', wave(L, 2, .2 + i * .5)), flow('대기', b, 'rotate', wave(L, 1.8, .32 + i * .5))));
   tails.filter(([a]) => ends[a]).forEach(([a, b]) => idle.push(flow('대기', a, 'rotate', wave(L, 6, 0)), flow('대기', b, 'rotate', wave(L, 10, .3))));
-  strands.forEach(({ chain }, i) => chain.forEach((b, j) => idle.push(flow('대기', b, 'rotate', wave(L, 1.3 + 1.1 * j, .13 * i + .18 * j)))));
+  // 머리카락은 키를 넣지 않는다: 물리의 바람결이 화면을 가로질러 지나가서 이웃한 가닥이 함께 움직이고, 고개를 돌리면 늦게 따라온다
   // 옷: 몸이 먼저, 천은 뿌리에서 끝으로 늦게. 줄마다 조금씩 늦어서 밑단에 물결이 지나간다
   drapes.forEach(({ chain, i }) => chain.forEach((b, j) => idle.push(flow('대기', b, 'rotate', wave(L, [.75, 1.4, 2.2][j], .1 + (4 + 5 * j + 5 * i) / 120)))));
   droops.forEach((b, i) => idle.push(flow('대기', b, 'rotate', wave(L, 3, .2 + .03 * i)))); swings.forEach(({ name }, i) => idle.push(flow('대기', name, 'rotate', wave(L, 1.2, .25 + .04 * i))));
@@ -339,7 +360,7 @@ function rig(p, parts, [W, H], { plan } = {}) {
       if (trunk) { const half = trunk.w / 2 / box.face, b = head(p, { ...box, at: chest, w: trunk.w / 2, h: box.face, tilt: 0, lean: 0, yaw: 22 * Math.PI / 180, pitch: 10 * Math.PI / 180 }, '골반'), bound = new Set(body.flatMap(s => Object.keys(p.doc.skins.default[s.name]?.[s.att]?.weights || {}))), long = (chest[1] - hip[1]) / box.face, skew = (chest[0] - hip[0]) / box.face / long;
         const much = v => clamp(1.1 + v / long, 0, 1), front = { z: (a, v) => .1 + .26 * Math.max(0, 1 - Math.abs((a - skew * v) / half) ** 1.5), much }, back = { z: () => -.12, much }; // 밑단과 꼬리 뿌리는 거의 안 간다: 가만히 있는 다리와 어긋나면 옆선이 두 겹으로 보인다
         b.bend('몸 격자', '골반', [...sheet.keys()].filter(n => sheet.get(n)), front);
-        for (const { name: n, parent } of p.doc.bones) if (['골반', '몸통'].includes(parent) && !['몸통', '목'].includes(n) && !bound.has(n) && (!/-target$/.test(n) || holds.has(n)) && !legs.flat().includes(n)) b.ride(n, /꼬리|날개|망토|가방|배낭/.test(n) ? back : front);
+        for (const { name: n, parent } of p.doc.bones) if ((['골반', '몸통'].includes(parent) || parent in spineMore) && !['몸통', '목', '머리'].includes(n) && !bound.has(n) && (!/-target$/.test(n) || holds.has(n)) && !legs.flat().includes(n)) b.ride(n, /꼬리|날개|망토|가방|배낭/.test(n) ? back : front);
         b.ride('머리', { z: () => 0, nod: () => .3, hold: [-9, 9] }); // 숙이거나 젖히면 고개도 목을 따라 오르내린다. 옆으로는 목이 축이라 제자리다
         b.params(free, ['몸각도X', '몸각도Y'], '몸'); } // 고개가 덜 도는 쪽으로는 몸도 그만큼 덜 돈다
       if (eyes.length) gaze(p, eyes, move);
@@ -412,6 +433,12 @@ function rig(p, parts, [W, H], { plan } = {}) {
     p.edit(acts);
   }
   notes.push(`본 ${p.doc.bones.length}개, 애니메이션: ${Object.keys(p.doc.anims).join(', ')}`);
+  if (plan) { // 빠진 관절: 초벌은 여기까지다. 그림을 보고 채운다
+    const has = r => p.doc.bones.some(b => r.test(b.name)), miss = [], arm = Object.keys(lines).filter(n => /팔(?!걸이|찌)/.test(n)), hand = Object.keys(lines).filter(n => /손[\s\d]*$/.test(n)), bare = all('front hair').concat(all('back hair'), all('side hair')).filter(q => !q.wear && !locked.has(q));
+    if (arm.length && !has(/쇄골|어깨/)) miss.push("어깨(설계도의 '관절'에 왼쇄골과 오른쇄골을 적고 위팔을 거기에 붙입니다)"); if (arm.some(n => !/위|아래/.test(n))) miss.push('팔꿈치(팔을 위팔과 아래팔 두 장으로 나눕니다)');
+    if (arm.length && !hand.length) miss.push('손목(손을 따로 나눕니다)'); if (hand.length && !has(/엄지|검지|중지|약지|새끼/)) miss.push('손가락 마디(마디마다 나누고 관절로 잇습니다)'); if (bare.length) miss.push(`머리카락의 흐름(설계도의 '가닥'에 덩어리마다 길을 적습니다: ${names(bare).join(', ')})`);
+    if (miss.length) notes.push(`빠진 관절: ${miss.join(', ')}`);
+  }
   if (!T) notes.push('상의 레이어가 없어서 숨쉬기 변형은 넣지 않았습니다');
   if (all('legwear').length && !legs.length) notes.push('다리가 좌우로 나뉘어 있지 않아서 다리 본은 심지 않았습니다');
   if (!eyes.length) notes.push('눈 레이어가 없어서 눈깜빡임은 만들지 않았습니다');

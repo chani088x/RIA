@@ -2,7 +2,7 @@
 import json, glob, os, subprocess, sys, tempfile; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 내장형 파이썬은 스크립트 폴더를 찾지 않는다
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-from layers import drop_specks, gather, key_out
+from layers import checkered, drop_specks, gather, key_out
 
 BG, HAIR, SHINE, DARK = (255, 0, 255), (235, 195, 158), (255, 243, 230), (25, 30, 28)
 im = Image.new('RGB', (1200, 1600), BG); d = ImageDraw.Draw(im)
@@ -23,6 +23,16 @@ a = key_out(im.filter(ImageFilter.GaussianBlur(2)), None).astype(int)
 assert a[500, 110:550, 3].min() > 235 and a[110:900:30, 330, 3].min() > 235, '분홍 피부의 둘레가 비친다'
 assert a[600, 696:1004, 3].min() > 225, '짙은 외곽선이 비친다'
 assert a[500, 90, 3] < 40 and ((a[..., 3] > 40) & (np.minimum(a[..., 0], a[..., 2]) - a[..., 1] > 90)).sum() == 0, '자홍이 남았다'
+
+# 투명으로 받은 그림: 색은 그대로 두고 구석의 ✦ 표시만 지운다. 표시 자리에 있어도 그 그림의 전부면 부위다
+g = np.zeros((1600, 1200, 4), np.uint8); g[200:900, 200:700] = (255, 0, 255, 255); star = g.copy(); star[1480:1520, 1080:1120] = (255, 255, 255, 200)
+assert (key_out(Image.fromarray(star), None) == g).all(), '구석의 표시가 남았거나 그림이 바뀌었다'
+only = np.zeros_like(g); only[1480:1520, 1080:1120] = 255; assert (key_out(Image.fromarray(only), None) == only).all(), '구석에 있는 부위가 지워졌다'
+# 투명한 척 그린 바둑판 무늬를 알아본다. 단색, 옅은 그라데이션, 진짜 투명은 아니다
+for lo, hi in ((239, 255), (204, 255), (190, 230)):
+    y, x = np.mgrid[:1600, :1200]; board = np.repeat(np.where((x // 25 + y // 25) % 2, lo, hi)[..., None], 3, 2).astype(np.uint8); board[200:900, 200:700] = HAIR; assert checkered(Image.fromarray(board)), (lo, hi)
+assert not checkered(im) and not checkered(Image.new('RGB', (1200, 1600), 'white')) and not checkered(Image.fromarray(star))
+assert not checkered(Image.fromarray(np.repeat(np.linspace(215, 250, 1600).astype(np.uint8)[:, None, None], 1200, 1).repeat(3, 2))), '그라데이션을 바둑판으로 봤다'
 
 # 워터마크가 남은 희미한 자국은 레이어의 범위를 넓히므로 지우고, 볼터치처럼 원래 옅은 그림은 둔다
 g = np.zeros((400, 400, 4), np.uint8); g[50:150, 50:150] = 255; g[360:380, 360:380] = (255, 255, 255, 60)

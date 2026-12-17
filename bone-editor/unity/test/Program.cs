@@ -6,7 +6,8 @@ using System.Linq;
 using Bone2D;
 
 double worst = 0; int checks = 0, events = 0, hits = 0;
-void Near(double a, object b, string where) { double d = Math.Abs(a - (double)b); checks++; worst = Math.Max(worst, d); if (!(d < 1e-5)) throw new Exception($"{where}: C# {a}, JS {b}"); }
+// 두 본 IK가 거의 일직선이면 acos가 반올림 오차 1e-9를 1e-5까지 키운다
+void Near(double a, object b, string where) { double d = Math.Abs(a - (double)b); checks++; worst = Math.Max(worst, d); if (!(d < 1e-4)) throw new Exception($"{where}: C# {a}, JS {b}"); }
 void Same(object a, object b, string where) { checks++; if (!Equals(a, b)) throw new Exception($"{where}: C# {a}, JS {b}"); }
 static List<object> L(object o) => (List<object>)o;
 

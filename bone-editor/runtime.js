@@ -232,11 +232,15 @@ function along(line, closed) {
   return Object.assign(at, { total });
 }
 
+// 바람결: 화면 왼쪽에서 오른쪽으로 지나가는 바람의 세기(-1~1). dur를 주면 그 길이로 되풀이되어 반복 동작의 끝과 처음이 이어진다
+const GUSTS = [[.2, .5], [.42, .3], [.85, .2]], GUST_SPEED = 700; // [1초에 몇 번, 세기], 1초에 가는 픽셀
+const gust = (t, dur, x) => GUSTS.reduce((s, [f, a]) => s + a * Math.sin(2 * Math.PI * (dur ? Math.max(1, Math.round(f * dur)) / dur : f) * (t - x / GUST_SPEED)), 0);
+
 // 본의 월드 행렬을 구한다. 제약은 IK → 본 따라가기 → 경로 → 흔들림 순서로 건다.
-// phys를 주면 그 안에 흔들림 상태를 쌓으면서 dt초만큼 진행한다. bare면 제약 없이 구한다.
+// phys를 주면 그 안에 흔들림 상태를 쌓으면서 dt초만큼 진행한다. air는 바람결의 [시각, 되풀이 길이]이고, 없으면 바람과 중력을 뺀다. hold는 손으로 잡고 있어서 흔들지 않을 본. bare면 제약 없이 구한다.
 // shortcut: 제약 순서는 고정이다. 순서를 바꿔야 하는 캐릭터가 나오면 제약마다 순번을 둔다.
 // shortcut: IK는 본에 비균등 스케일이 있으면 끝이 살짝 어긋난다. 필요해지면 반복 풀이로 바꾼다.
-function solve(data, pose, { skin = 'default', phys = null, dt = 0, bare = false } = {}) {
+function solve(data, pose, { skin = 'default', phys = null, dt = 0, air = null, hold = null, bare = false } = {}) {
   const local = {}, world = {}, by = {};
   for (const b of data.bones) { by[b.name] = b; local[b.name] = mat(pose.bones[b.name]); }
   const up = () => { for (const b of data.bones) world[b.name] = b.parent ? join(world[b.parent], local[b.name], b) : local[b.name]; };
@@ -267,11 +271,19 @@ function solve(data, pose, { skin = 'default', phys = null, dt = 0, bare = false
     up();
   }
 
-  // 본 따라가기: 셋업 때의 상대 위치를 유지하며 타깃에 붙어 움직인다. 회전·이동·크기를 따로 섞는다.
+  // 본 따라가기: 셋업 때의 상대 위치를 유지하며 타깃에 붙어 움직인다. 회전·이동·크기를 따로 섞는다. 음수면 반대로 간다.
+  // local: 타깃에 붙지 않고, 타깃이 스스로 움직인 만큼(부모를 따라간 것은 빼고)을 제자리에서 더한다. 멀리 둔 컨트롤 본을 돌려도 그 둘레로 휩쓸리지 않는다.
   for (const k of data.transform) {
     const [mr, mt, ms] = pose.transform[k.name].mix;
     if (!mr && !mt && !ms) continue;
-    const moved = mul(world[k.target], inv(setup()[k.target]));
+    const T = world[k.target], rest = setup()[k.target];
+    if (k.local) {
+      const up = by[k.target].parent, still = up ? join(world[up], split(setup()[up], rest, by[k.target]), by[k.target]) : rest;
+      const turn = wrap(dirOf(T) - dirOf(still)) * mr, [sx, sy] = [0, 2].map(i => lerp(1, Math.hypot(T[i], T[i + 1]) / (Math.hypot(still[i], still[i + 1]) || 1), ms));
+      for (const n of k.bones) { const r = spun(world[n], turn); place(n, [r[0] * sx, r[1] * sx, r[2] * sy, r[3] * sy, r[4] + (T[4] - still[4]) * mt, r[5] + (T[5] - still[5]) * mt]); }
+      continue;
+    }
+    const moved = mul(T, inv(rest));
     for (const n of k.bones) {
       const want = mul(moved, setup()[n]), m = world[n], r = spun(m, wrap(dirOf(want) - dirOf(m)) * mr);
       const size = i => lerp(1, Math.hypot(want[i], want[i + 1]) / (Math.hypot(m[i], m[i + 1]) || 1), ms), sx = size(0), sy = size(2);
@@ -295,13 +307,25 @@ function solve(data, pose, { skin = 'default', phys = null, dt = 0, bare = false
 
   // 흔들림: 본 끝에 용수철로 매단 추를 달고, 본이 그 추를 바라보게 한다
   if (phys) for (const k of data.physics) for (const n of k.bones) {
+    if (n === hold) { delete phys[n]; continue; }
     const m = world[n], o = pos(m), L = Math.hypot(m[0], m[1]) * by[n].len, rest = apply(m, by[n].len, 0);
     if (L < 1e-6) continue;
     const s = phys[n] ||= { p: rest, v: [0, 0], rest };
     // 관성 1이면 본이 움직일 때 끝이 제자리에 남으려 하고, 0이면 그대로 따라간다
     s.p = s.p.map((v, i) => v + (rest[i] - s.rest[i]) * (1 - k.inertia));
+    // 움직이는 쪽과 빠르기(0~1). 1초에 300픽셀이면 절반이고 아무리 빨라도 1을 넘지 않아서, 순간이동해도 머리카락이 뒤집히지 않는다
+    const dash = [0, 1].map(i => (rest[i] - s.rest[i]) / (dist(rest, s.rest) + 300 * Math.min(dt, .25) || 1));
     s.rest = rest;
-    const steps = Math.ceil(Math.min(dt, .25) * 60 - 1e-6), h = Math.min(dt, .25) / steps, keep = (1 - k.damping) ** (h * 60), push = [k.wind, -k.gravity];
+    const steps = Math.ceil(Math.min(dt, .25) * 60 - 1e-6), h = Math.min(dt, .25) / steps, keep = (1 - k.damping) ** (h * 60), push = air ? [k.wind, -k.gravity] : [0, 0];
+    // 끌림, 바람결, 매달림은 본의 길이만큼 먹는다: 같은 길이의 머리카락은 마디 수가 달라도 똑같이 휘어서 이웃한 가닥이 벌어지지 않는다. 관성은 마디가 짧을수록 크게 돈다
+    const per = k.strength * L * L / 100;
+    if (k.drag) for (const i of [0, 1]) push[i] -= dash[i] * k.drag * RAD * per;
+    if (air && k.gust) push[0] += gust(...air, o[0]) * k.gust * RAD * per;
+    if (k.hang) { // 그린 자세에서 이미 균형이 잡힌 중력. 몸이 기울어서 어긋난 만큼만 끌어내린다
+      const s0 = setup()[n], a = dirOf(m) * RAD, b = dirOf(s0) * RAD, flip = det(m) * det(s0) < 0 ? -1 : 1;
+      push[0] += k.hang * per * (Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * flip);
+      push[1] += k.hang * per * (Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * flip - 1);
+    }
     for (let i = 0; i < steps; i++) {
       s.v = s.v.map((v, j) => (v + ((rest[j] - s.p[j]) * k.strength + push[j]) * h) * keep);
       s.p = s.p.map((v, j) => v + s.v[j] * h);
@@ -309,7 +333,8 @@ function solve(data, pose, { skin = 'default', phys = null, dt = 0, bare = false
       s.p = [o[0] + u[0] * L, o[1] + u[1] * L];
       s.v = [s.v[0] - u[0] * out, s.v[1] - u[1] * out];
     }
-    place(n, spun(m, wrap(angle(o, s.p) - dirOf(m)) * pose.physics[k.name].mix[0]));
+    const bent = wrap(angle(o, s.p) - dirOf(m)); // 한계에 가까워질수록 덜 휜다. 딱 멈추면 부딪힌 것처럼 보인다
+    place(n, spun(m, (k.limit ? k.limit * Math.tanh(bent / k.limit) : bent) * pose.physics[k.name].mix[0]));
   }
   return { world };
 }
@@ -440,6 +465,7 @@ class Player {
     this.setup = setupWorld(data);
     this.tracks = [];
     this.phys = {};
+    this.clock = 0;
     this.held = {};
     this.onevent = null;
     this.update(0);
@@ -473,12 +499,13 @@ class Player {
       overlay(this.data, this.pose, e.anim, this.timeOf(e), (...p) => left(...p) * k * e.alpha, e.add);
     };
     for (const e of this.tracks) if (e) step(e);
+    this.clock += dt;
     this.pose = this.entry ? base(this.entry) : samplePose(this.data, null, 0);
     for (const e of this.tracks.slice(1)) if (e) lay(e, () => 1);
     for (const n in this.held) { const p = this.pose.params[n], [v, w] = this.held[n]; p.value = [lerp(p.value[0], v, w)]; }
     const on = new Set(this.tracks.map(e => e?.anim));
     applyParams(this.data, this.pose, n => on.has(this.data.anims[n]));
-    this.world = solve(this.data, this.pose, { skin: this.skin, phys: this.phys, dt }).world;
+    this.world = solve(this.data, this.pose, { skin: this.skin, phys: this.phys, dt, air: this.entry?.loop && this.entry.dur ? [this.time, this.entry.dur] : [this.clock, 0] }).world;
     for (const e of this.tracks) if (e) this.fire(e);
   }
   // 지난번 이후로 지나간 이벤트를 시간 순서대로 알린다. 사라지는 중인 이전 애니메이션은 알리지 않는다.
@@ -499,7 +526,7 @@ class Player {
   move(dx, dy) {
     for (const k of this.data.physics) for (const n of k.bones) {
       const s = this.phys[n];
-      if (s) s.p = [s.p[0] - dx * k.inertia, s.p[1] - dy * k.inertia];
+      if (s) for (const v of [s.p, s.rest]) { v[0] -= dx; v[1] -= dy; } // 다음 update가 관성과 끌림으로 푼다
     }
   }
   timeOf(e) { return !e || !e.dur ? 0 : e.loop ? (e.t % e.dur + e.dur) % e.dur : clamp(e.t, 0, e.dur); }
@@ -669,7 +696,7 @@ function upgrade(d) {
     Object.assign(d, { version: 2, transform: [], path: [], physics: [] });
   }
   if (d?.version === 2) Object.assign(d, { version: 3, params: [], corners: [] });
-  if (d?.version === 3) { d.lattices ||= []; d.controls ||= []; }
+  if (d?.version === 3) { d.lattices ||= []; d.controls ||= []; for (const k of d.physics || []) for (const p of ['drag', 'hang', 'gust', 'limit']) k[p] ??= 0; }
   return d;
 }
 // 깨진 파일을 열어서 작업 중인 내용을 망치지 않도록 먼저 확인한다
@@ -698,7 +725,7 @@ function validate(d) {
       if (g !== 'params') need(k.bones?.length && k.bones.every(b => names.bones.has(b)), `제약 '${k.name}'의 본이 없습니다`);
       need(g === 'path' ? names.slots.has(k.slot) : g === 'physics' || g === 'params' || names.bones.has(k.target), `제약 '${k.name}'의 대상이 없습니다`);
       need(CHANNELS[g].every(p => k[p]?.length === size[g][p] && k[p].every(Number.isFinite)), `${g === 'params' ? '파라미터' : '제약'} '${k.name}'의 값이 잘못됐습니다`);
-      need(g !== 'physics' || [k.inertia, k.strength, k.damping, k.gravity, k.wind].every(Number.isFinite), `제약 '${k.name}'의 값이 잘못됐습니다`);
+      need(g !== 'physics' || [k.inertia, k.strength, k.damping, k.gravity, k.wind, k.drag, k.hang, k.gust, k.limit].every(Number.isFinite), `제약 '${k.name}'의 값이 잘못됐습니다`);
       names[g].add(k.name);
     }
   }
@@ -719,6 +746,7 @@ function validate(d) {
     else need(d.images[at.image], `어태치먼트 '${a}'의 이미지 '${at.image}'이(가) 없습니다`);
     need([at.x, at.y, at.rot, at.sx, at.sy, at.shx || 0, at.shy || 0].every(Number.isFinite), `어태치먼트 '${a}'의 값이 숫자가 아닙니다`);
     need((at.tris || []).every(i => i < n), `메시 '${a}'의 삼각형이 잘못됐습니다`);
+    need((at.lines || []).every(l => l.length === 2 && l[0] !== l[1] && l.every(i => Number.isInteger(i) && i >= 0 && i < n)), `메시 '${a}'의 선이 잘못됐습니다`);
     for (const b in at.weights || {}) need(names.bones.has(b) && at.weights[b].length === n, `메시 '${a}'의 가중치가 잘못됐습니다`);
   }
   names.deform = names.slots;

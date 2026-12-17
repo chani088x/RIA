@@ -61,7 +61,7 @@ function partsOf(psdFile) {
 const REVIEW = {
   '1 범위': ['원본과 설계도.json의 부위, 범위', '움직일 것이 빠지지 않았는지, 범위가 그린 자세에 맞는지'],
   '2 레이어': ['확인-레이어.png, 확인-범위.png', '다시 겹친 그림이 원본과 같은지, 범위 끝까지 돌려도 관절 속이 비지 않는지'],
-  '3 본': ['확인-본.png', '본의 축이 관절에 있는지, 손과 발이 붙어 있는지'],
+  '3 본': ['확인-본.png', '쇄골, 팔꿈치, 손목, 손가락 마디까지 본이 있는지, 축이 관절에 있는지, 머리카락 본이 그려진 덩어리를 따라가는지, 손과 발이 붙어 있는지'],
   '4 얼굴': ['확인-십자선.png, 확인-고개-비스듬.png, 확인-시선.png, 확인-몸.png, 확인-눈.png, 확인-입.png', '컨트롤러를 아홉 방향으로 끌어도 원래 얼굴인지, 앞에 있는 것이 많이 가서 입체로 보이는지'],
   '5 동작': ['확인-대기.png', '흔들림을 끈 동작이 그린 자세를 지키는지, 크기가 알맞은지'],
   '6 흔들림': ['대기.mp4', '머리카락과 천이 몸보다 늦게 따라오는지, 뚫고 들어가지 않는지'],
@@ -73,7 +73,7 @@ const todo = (검토, steps) => typeof 검토 === 'string' ? (검토 ? [] : step
 // 설계도: 부위마다 한 줄이라 에이전트가 한 줄씩 고치기 쉽다
 const readPlan = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`설계도.json을 읽지 못했습니다: ${e.message}`); } };
 const writePlan = (file, { 읽는법, 검토 = '', 부위, ...more }) => fs.writeFileSync(file, `{\n  "읽는법": ${JSON.stringify(GUIDE)},\n  "검토": ${typeof 검토 === 'string' ? JSON.stringify(검토) : `{\n${Object.entries(검토).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`},\n${Object.entries(more).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join('')}  "부위": {\n${Object.entries(부위).map(([n, e]) => `    ${JSON.stringify(n)}: ${JSON.stringify(e)}`).join(',\n')}\n  }\n}\n`);
-const GUIDE = `붙은곳: 부위나 본의 이름, null은 바닥. 본: 그림의 픽셀 자리(왼쪽 위가 0), 첫 점이 축. 본을 지우면 다시 찾고, 줄을 지우면 그 부위를 다시 짐작한다. 세기: 1이 보통. 깊이: 고개를 돌릴 때 앞뒤로 얼마나 떨어져 보이는지(얼굴 폭이 1. 얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤에 뜬 것 -0.15). 적지 않으면 붙은 곳을 그대로 따라간다. 움직임: ${Object.entries(KINDS).map(([k, v]) => `${k}=${v}`).join(' / ')}. 짚은곳: 팔에만 쓴다. 손이 닿아 있는 부위나 본의 이름(허리에 얹은 손이면 골반, 바닥이나 벽이면 null). 몸이 움직여도 손이 그 자리에 붙어 있다. 범위: 부위마다 [최소 각도, 최대 각도, 이동 px(없어도 된다)]. 그린 자세가 0이고 +는 화면에서 시계 반대 방향이다. 넘으면 검사가 알려 줄 뿐 멈추지는 않는다. 검토: 단계마다 무엇을 보고 무엇을 고쳤는지 적는다. 비어 있는 단계가 있으면 초벌이다. 앞 단계를 고치면 그 뒤는 비우고 다시 본다. 얼굴: 고개를 돌리는 기준이 되는 십자선. 눈선=두 눈꼬리, 중심선=미간, 코, 입, 턱 끝, 머리=눈높이에서 머리의 양 끝(묶은 머리는 빼고), 각도=좌우와 위아래로 끝까지 돌리는 각도, 제한=그려진 얼굴에서 [화면 왼쪽, 화면 오른쪽]으로 도는 가장 큰 각도(그려진 방향의 반대쪽은 10도쯤)`;
+const GUIDE = `붙은곳: 부위나 본의 이름, null은 바닥. 본: 그림의 픽셀 자리(왼쪽 위가 0), 첫 점이 축. 본을 지우면 다시 찾고, 줄을 지우면 그 부위를 다시 짐작한다. 세기: 1이 보통. 깊이: 고개를 돌릴 때 앞뒤로 얼마나 떨어져 보이는지(얼굴 폭이 1. 얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤에 뜬 것 -0.15). 적지 않으면 붙은 곳을 그대로 따라간다. 움직임: ${Object.entries(KINDS).map(([k, v]) => `${k}=${v}`).join(' / ')}. 짚은곳: 팔에만 쓴다. 손이 닿아 있는 부위나 본의 이름(허리에 얹은 손이면 골반, 바닥이나 벽이면 null). 몸이 움직여도 손이 그 자리에 붙어 있다. 범위: 부위마다 [최소 각도, 최대 각도, 이동 px(없어도 된다)]. 그린 자세가 0이고 +는 화면에서 시계 반대 방향이다. 넘으면 검사가 알려 줄 뿐 멈추지는 않는다. 검토: 단계마다 무엇을 보고 무엇을 고쳤는지 적는다. 비어 있는 단계가 있으면 초벌이다. 앞 단계를 고치면 그 뒤는 비우고 다시 본다. 관절: 그림이 따로 없는 관절(쇄골, 등뼈와 목의 마디). { 이름: { 붙은곳, 본, 자식: [여기로 옮겨 붙일 본], 그림: [이 관절도 따라 휠 그림] } }. 가닥: 머리카락 그림마다 덩어리의 길 [[[x, y], …], …]. 뿌리에서 끝으로 적고, 첫 점이 앞의 길 위에 있으면 거기서 갈라진다. 그림도 가닥마다 나뉘어서 한 가닥의 본은 그 가닥만 움직인다(길의 순서가 가닥 번호, 1부터). 앞뒤: { 그림: [뒤에서 앞으로 적은 가닥 번호] }. 가닥칠: { 그림: { 가닥 번호: [길, …] } }, 잘못 나뉜 자리에 '여기도 이 가닥'이라고 덧그린 길. 갈래: { 그림: { 가닥 번호: 달릴 가닥 번호 } }. 얼굴: 고개를 돌리는 기준이 되는 십자선. 눈선=두 눈꼬리, 중심선=미간, 코, 입, 턱 끝, 머리=눈높이에서 머리의 양 끝(묶은 머리는 빼고), 각도=좌우와 위아래로 끝까지 돌리는 각도, 제한=그려진 얼굴에서 [화면 왼쪽, 화면 오른쪽]으로 도는 가장 큰 각도(그려진 방향의 반대쪽은 10도쯤)`;
 
 // 설계도의 십자선을 그림 위에 긋는다: 하늘색은 눈선과 머리의 폭, 빨강은 중심선. 동그라미는 적힌 점이다
 function crossShot(p, { 눈선, 중심선, 머리 }, box, W, H) {
@@ -112,7 +112,7 @@ function build(dir, { keep } = {}) {
   const kept = keep && fs.existsSync(file), touch = path.join(dir, '다듬기.js'), tuned = fs.existsSync(touch), sheet = path.join(dir, '설계도.json'), drawn = fs.existsSync(sheet);
   const plan = drawn ? readPlan(sheet) : tuned ? undefined : {}; // 설계도가 생기기 전에 쓴 다듬기.js는 예전 초벌의 본 이름에 기댄다: 그 폴더는 예전대로 만든다
   let p;
-  if (kept) { p = Project.open(file); console.log(p.add([psd]).join('\n')); }
+  if (kept) { p = Project.open(file); console.log(p.add([psd]).join('\n')); for (const [n, paths] of Object.entries(plan?.가닥 || {})) if (p.doc.images[n] && p.doc.images[`${n} 가닥1`]) require('./locks.js').split(p, parts.find(q => q.name === n), paths, plan.앞뒤?.[n], plan.가닥칠?.[n]); }
   else { p = new Project(); p.add([psd]); console.log(rig(p, parts.filter(q => p.doc.images[q.name]), [W, H], { plan }).join('\n'));
     if (plan) { if (typeof plan.검토 !== 'string' || !plan.검토) plan.검토 = { ...Object.fromEntries(stepsOf(p.doc).map(s => [s, ''])), ...(plan.검토 || {}) }; writePlan(sheet, plan); const no = n => p.doc.bones.findIndex(b => [`${n} 본`, `${n} 본1`, `${n} 본1-1`].includes(b.name)); // 확인-본.png에는 본의 번호만 나온다
       console.log(`설계도: ${sheet}\n${Object.entries(plan.부위).map(([n, e]) => `  ${no(n) < 0 ? '-' : no(n)}\t${n} → ${e.붙은곳 ?? '바닥'}, ${e.움직임}`).join('\n')}`); } }

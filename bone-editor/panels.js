@@ -44,10 +44,10 @@ function toggleHide(name, solo) {
 }
 const eye = name => h('button', { className: 'mini', ariaPressed: !S.hide.has(name), ariaLabel: `${name} 보이기`, title: '편집 중에만 숨기기. Alt를 누르고 클릭하면 이것만 봅니다', onclick: e => toggleHide(name, e.altKey) }, $('#b-bones svg').cloneNode(true));
 function renderTree() {
-  const d = S.doc, out = [], rows = [], q = S.find.trim().toLowerCase(), hit = n => n.toLowerCase().includes(q), setup = S.mode === 'setup';
+  const d = S.doc, color = Core.boneColors(d), out = [], rows = [], q = S.find.trim().toLowerCase(), hit = n => n.toLowerCase().includes(q), setup = S.mode === 'setup';
   const onBone = b => dropRow(c => setup && (c.type === 'slot' || c.names[0] !== b.name), c => { if (c.type === 'slot') for (const n of c.names) E.moveSlotTo(n, b.name); else reparent(c.names[0], b.name); });
   const walk = (b, depth) => {
-    if (hit(b.name)) out.push(h('div', { className: 'row on', ...setup && dragRow('bone', b.name), ...onBone(b) }, btn(b.name, () => select({ type: 'bone', name: b.name }), { className: 'pick', ariaPressed: isSel('bone', b.name), style: `padding-left:${8 + depth * 13}px` }), h('small', {}, '본')));
+    if (hit(b.name)) out.push(h('div', { className: 'row on', ...setup && dragRow('bone', b.name), ...onBone(b) }, btn([h('i', { className: 'dot', style: `background:rgb(${color[b.name]})` }), b.name], () => select({ type: 'bone', name: b.name }), { className: 'pick', ariaPressed: isSel('bone', b.name), style: `padding-left:${8 + depth * 13}px` }), h('small', {}, '본')));
     for (const s of d.slots) if (s.bone === b.name && hit(s.name)) rows.push(s.name), out.push(h('div', { className: 'row', ...setup && dragRow('slot', s.name) },
       btn(s.name, e => pickRow(e, s.name, rows), { className: 'pick', ariaPressed: isSel('slot', s.name), style: `padding-left:${21 + depth * 13}px` }), eye(s.name)));
     for (const c of d.bones) if (c.parent === b.name) walk(c, depth + 1);
@@ -152,15 +152,16 @@ function boneProps(name) {
 }
 const CON_UI = { // 채널마다 [이름, 간격], own은 셋업에서만 정하는 값
   ik: { title: 'IK', ch: { mix: [['세기', .1]] }, note: '본이 타깃을 향해 뻗습니다.' },
-  transform: { title: '따라가기', ch: { mix: [['회전', .1], ['이동', .1], ['크기', .1]] }, note: '체크한 본이 타깃에 붙은 것처럼 움직입니다. 1이면 완전히 따라가고 0이면 꺼집니다.' },
+  transform: { title: '따라가기', ch: { mix: [['회전', .1], ['이동', .1], ['크기', .1]] }, note: '체크한 본이 타깃에 붙은 것처럼 움직입니다. 1이면 완전히 따라가고, 0이면 꺼지고, -1이면 똑같은 만큼 반대로 갑니다.' },
   path: { title: '경로', ch: { position: [['위치', .05]], spacing: [['간격', 1]], mix: [['회전', .1], ['이동', .1]] }, note: '체크한 본이 곡선 위에 차례로 놓입니다. 위치 0은 시작, 1은 끝입니다.' },
-  physics: { title: '흔들림', ch: { mix: [['세기', .1]] }, own: { inertia: ['관성', .1, 0, 1], strength: ['탄력', 10, 0, 5000], damping: ['감쇠', .05, 0, 1], gravity: ['중력', 50, -20000, 20000], wind: ['바람', 50, -20000, 20000] },
-    note: '재생할 때만 흔들립니다. 관성이 클수록 많이 뒤처지고, 탄력이 클수록 빨리 돌아오고, 감쇠가 클수록 빨리 멈춥니다.' },
+  physics: { title: '흔들림', ch: { mix: [['세기', .1]] }, own: { inertia: ['관성', .1, 0, 1], strength: ['탄력', 10, 0, 5000], damping: ['감쇠', .05, 0, 1], gravity: ['중력', 50, -20000, 20000], wind: ['바람', 50, -20000, 20000],
+    drag: ['끌림', 1, 0, 100], hang: ['매달림', .05, 0, 5], gust: ['바람결', .2, 0, 60], limit: ['한계 각도', 1, 0, 180] },
+    note: '관성이 클수록 많이 뒤처지고, 탄력이 클수록 빨리 돌아오고, 감쇠가 클수록 빨리 멈춥니다. 끌림은 움직이는 반대쪽으로 쓸리는 정도, 매달림은 몸을 기울여도 아래로 늘어지는 정도, 바람결은 길이 100픽셀마다 휘는 각도, 한계 각도는 본 하나가 휠 수 있는 끝입니다(0이면 끝이 없습니다). 중력과 바람은 재생할 때만 붑니다.' },
 };
 function conProps(type, name) {
   const k = con(type, name), ui = CON_UI[type], setup = S.mode === 'setup', v = setup ? k : samplePose(S.doc, anim(), S.t)[type][name];
   const put = (p, i, n) => {
-    if (p === 'mix') n = clamp(n, 0, 1);
+    if (p === 'mix' && type !== 'transform') n = clamp(n, 0, 1);
     const next = v[p].map((o, j) => j === i ? n : o);
     if (setup) k[p] = next; else putKey(type, name, p, next, k[p]);
   };
@@ -173,6 +174,7 @@ function conProps(type, name) {
       setup && k.target && choose('타깃', k.target, S.doc.bones.filter(b => !k.bones.some(n => descendants(n).has(b.name))).map(b => b.name), t => { k.target = t; }),
       Object.entries(ui.ch).flatMap(([p, fs]) => fs.map(([label, step], i) => num(label, v[p][i], n => put(p, i, n), step))),
       setup && Object.entries(ui.own || {}).map(([p, [label, step, lo, hi]]) => num(label, k[p], n => { k[p] = clamp(n, lo, hi); }, step))),
+    setup && type === 'transform' && check('제자리에서 따라가기', !!k.local, on => { k.local = on; }, '타깃이 스스로 움직인 만큼만 더합니다. 멀리 둔 컨트롤 본을 돌려도 그 둘레로 휩쓸리지 않습니다'),
     setup && type !== 'ik' && [h('h2', {}, '움직일 본'), S.doc.bones.map(b => h('label', { className: 'row' },
       h('input', { type: 'checkbox', checked: k.bones.includes(b.name), disabled: !allowed(b.name) || k.bones.length === 1 && k.bones[0] === b.name, onchange() { toggle(b.name, this.checked); } }), b.name))],
     setup && h('div', { className: 'btns' }, type === 'ik' && k.bones.length === 2 && btn('반대로 꺾기', () => { k.bend *= -1; commit(); }),
@@ -317,7 +319,8 @@ function attProps(c) {
       num('가로 칸', S.cols, v => { S.cols = clamp(Math.round(v), 1, 30); }), num('세로 칸', S.rows, v => { S.rows = clamp(Math.round(v), 1, 30); })),
     h('div', { className: 'btns' }, btn('외곽선 따라 만들기', () => make(outlineOf())), btn('바둑판으로 만들기', () => make(Geom.gridMesh(S.cols, S.rows, im.w, im.h))),
       n && btn('메시 해제', () => { setMesh(c, null); commit(); })),
-    n && S.tool === 'mesh' && h('p', { className: 'note' }, '두 번 누르면 정점이 생기고, 고른 뒤 Delete로 지웁니다. 빈 곳을 끌면 여러 개를 고릅니다.'),
+    n && S.tool === 'mesh' && [h('p', { className: 'note' }, '두 번 누르면 정점이 생기고, 고른 뒤 Delete로 지웁니다. 빈 곳을 끌면 여러 개를 고릅니다. Shift를 누르고 두 번 누르면 앞의 점에서 선이 이어집니다. 콧대나 눈썹처럼 앞뒤가 갈리는 자리를 따라 그으세요.'),
+      h('div', { className: 'btns' }, btn('고른 점 잇기', linkPicked, { title: 'L. 고른 차례로 잇습니다. 이미 이어져 있으면 선을 지웁니다', disabled: S.verts.size < 2 }))],
     n && S.tool !== 'weight' && h('div', { className: 'btns' }, btn(c.att.weights ? '가중치 고치기' : '본 연결하고 가중치 칠하기', () => { setTool('weight'); if (!c.att.weights) bindDefault(c); })),
   ];
 }
@@ -329,7 +332,7 @@ function weightProps(c) {
   const toggle = (n, on) => { if (on) { w[n] = c.geo.uvs.slice(0, c.geo.uvs.length / 2).map(() => 0); S.brush.bone = n; } else unbind(c.geo, n); commit(); };
   return [
     h('h2', {}, '가중치'),
-    h('p', { className: 'note' }, '체크한 본이 이 메시를 움직입니다. 이름을 눌러 칠할 본을 고르세요. 빨갈수록 많이 따라갑니다.'),
+    h('p', { className: 'note' }, '체크한 본이 이 메시를 움직입니다. 이름을 눌러 칠할 본을 고르세요. 빨갈수록 많이 따라갑니다. 애니메이션을 재생해 두고 움직임을 보면서 칠할 수도 있습니다.'),
     S.doc.bones.map(b => h('div', { className: 'row' }, h('input', { type: 'checkbox', checked: !!w[b.name], ariaLabel: `${b.name} 연결`, onchange() { toggle(b.name, this.checked); } }),
       btn(b.name, () => { S.brush.bone = b.name; refresh(); }, { className: 'pick', ariaPressed: S.brush.bone === b.name, disabled: !w[b.name] }))),
     h('div', { className: 'btns' }, [['add', '더하기'], ['sub', '빼기'], ['smooth', '부드럽게']].map(([m, t]) => btn(t, () => { S.brush.mode = m; refresh(); }, { ariaPressed: S.brush.mode === m }))),
@@ -353,7 +356,7 @@ function renderPanels() {
   document.body.dataset.mode = S.mode;
   for (const b of document.querySelectorAll('.switch button')) b.ariaPressed = b.dataset.mode === S.mode;
   for (const b of document.querySelectorAll('[data-tool]')) { b.ariaPressed = b.dataset.tool === S.tool; b.disabled = an && b.dataset.tool === 'bone'; }
-  $('#b-bones').ariaPressed = S.showBones; $('#b-alone').ariaPressed = S.alone; $('#b-alone').disabled = an;
+  $('#b-bones').ariaPressed = S.showBones; $('#b-live').ariaPressed = S.live; $('#b-alone').ariaPressed = S.alone; $('#b-alone').disabled = an;
   $('#b-undo').disabled = !H.undo.length; $('#b-redo').disabled = !H.redo.length;
   $('#empty').hidden = S.doc.bones.length > 0 || S.doc.slots.length > 0;
   $('#timeline').hidden = !an;
@@ -384,7 +387,7 @@ for (const s of ['#b-sample', '#e-sample']) on(s, async () => { const { doc, src
 $('#f-open').addEventListener('change', guard(async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await openProject(f); }));
 $('#f-image').addEventListener('change', guard(async e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) await addFiles(f); }));
 on('#b-undo', () => travel(H.undo, H.redo)); on('#b-redo', () => travel(H.redo, H.undo));
-on('#b-bones', () => { S.showBones = !S.showBones; refresh(); }); on('#b-fit', fit);
+on('#b-bones', () => { S.showBones = !S.showBones; refresh(); }); on('#b-live', () => { S.live = !S.live; refresh(); }); on('#b-fit', fit);
 for (const b of document.querySelectorAll('.switch button')) b.addEventListener('click', () => setMode(b.dataset.mode));
 for (const b of document.querySelectorAll('[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
 on('#t-play', togglePlay); on('#t-key', keyCurrent);
@@ -429,6 +432,8 @@ addEventListener('keydown', guard(async e => {
   else if (e.code === 'KeyF') fit();
   else if (e.code === 'KeyA' && !an) { S.alone = !S.alone; refresh(); }
   else if (e.code === 'KeyH') { S.showBones = !S.showBones; refresh(); }
+  else if (e.code === 'KeyL' && S.tool === 'mesh') linkPicked();
+  else if (e.code === 'KeyP') { S.live = !S.live; refresh(); }
   else if (e.code === 'Space' && an && !onButton) { e.preventDefault(); togglePlay(); }
   else if (e.code === 'KeyK' && an) keyCurrent();
   else if (an && !onButton && ['ArrowLeft', 'ArrowRight', 'Home'].includes(e.code)) { e.preventDefault(); seek(e.code === 'Home' ? 0 : S.t + (e.code === 'ArrowLeft' ? -1 : 1) / FPS); }
@@ -453,7 +458,7 @@ function loop(ts) {
   last = ts;
   if (S.player) { S.player.skin = S.skin; S.player.update(dt * S.speed); S.t = S.player.time; viewDirty = true; }
   if (panelsDirty && !held) { panelsDirty = false; renderPanels(); }
-  if (viewDirty && !document.body.inert && !X.run) { viewDirty = false; draw(); if (S.mode === 'anim') drawTimeline(); }
+  if (viewDirty && !document.body.inert && !X.run) { viewDirty = swing(dt); draw(); if (S.mode === 'anim') drawTimeline(); }
 }
 guard(async () => {
   if (LIVE) await loadLive();

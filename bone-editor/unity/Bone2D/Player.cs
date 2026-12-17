@@ -231,6 +231,7 @@ namespace Bone2D
         readonly Pose still;
         readonly Mat[] local;
         readonly Bob[] bobs;
+        double clock;
         readonly List<Entry> tracks = new List<Entry>();
         readonly Entry[] shapes, corners;        // 파라미터와 대각선 보정의 모양을 더하는 데 쓴다
         readonly (double value, double weight)[] held; // 코드에서 정한 파라미터 값
@@ -266,6 +267,7 @@ namespace Bone2D
             else pose = Base(tracks[0]);
             for (int i = 1; i < tracks.Count; i++) if (tracks[i] != null) Lay(tracks[i], tracks[i]);
             Shape();
+            clock += dt;
             Solve(dt);
             // 이벤트를 받은 쪽이 Play를 불러도 되게 번호로 돈다
             for (int i = 0; i < tracks.Count; i++) if (tracks[i] != null) Fire(tracks[i]);
@@ -342,7 +344,7 @@ namespace Bone2D
         // 게임에서 캐릭터를 옮긴 거리(픽셀). 흔들리는 본의 끝이 그만큼 뒤처진다.
         public void Move(double dx, double dy)
         {
-            foreach (var k in data.constraints[Data.Physics]) foreach (int n in k.bones) { bobs[n].x -= dx * k.inertia; bobs[n].y -= dy * k.inertia; }
+            foreach (var k in data.constraints[Data.Physics]) foreach (int n in k.bones) { bobs[n].x -= dx; bobs[n].y -= dy; bobs[n].restX -= dx; bobs[n].restY -= dy; } // 다음 Update가 관성과 끌림으로 푼다
         }
         // 순간이동한 뒤에 부르면 흔들림이 멈춘 상태에서 다시 시작한다
         public void ResetPhysics() => Array.Clear(bobs, 0, bobs.Length);
@@ -395,6 +397,18 @@ namespace Bone2D
         void SolveFollow(Constraint k, double[] mix)
         {
             if (mix[0] == 0 && mix[1] == 0 && mix[2] == 0) return;
+            if (k.local)
+            {
+                int up = data.bones[k.target].parent;
+                Mat T = world[k.target], rest = data.setup[k.target], still = up < 0 ? rest : data.bones[k.target].Join(world[up], data.bones[k.target].Split(data.setup[up], rest));
+                double turn = Wrap(T.Dir - still.Dir) * mix[0], gx = Lerp(1, Size(T.a, T.b) / Or1(Size(still.a, still.b)), mix[2]), gy = Lerp(1, Size(T.c, T.d) / Or1(Size(still.c, still.d)), mix[2]);
+                foreach (int n in k.bones)
+                {
+                    Mat r = world[n].Spun(turn);
+                    Place(n, new Mat(r.a * gx, r.b * gx, r.c * gy, r.d * gy, r.x + (T.x - still.x) * mix[1], r.y + (T.y - still.y) * mix[1]));
+                }
+                return;
+            }
             var moved = world[k.target] * data.setupInv[k.target];
             foreach (int n in k.bones)
             {
@@ -462,6 +476,17 @@ namespace Bone2D
             return (Lerp(curve[i].x, curve[i + 1].x, k), Lerp(curve[i].y, curve[i + 1].y, k));
         }
 
+        // 바람결: 화면 왼쪽에서 오른쪽으로 지나가는 바람의 세기(-1~1). 반복 동작에서는 그 길이로 되풀이되어 끝과 처음이 이어진다
+        static readonly (double often, double power)[] Gusts = { (.2, .5), (.42, .3), (.85, .2) };
+        const double GustSpeed = 700;
+        double Gust(double x)
+        {
+            var e = tracks.Count > 0 ? tracks[0] : null;
+            double dur = e != null && e.loop ? e.anim.duration : 0, t = dur > 0 ? e.Time : clock, sum = 0;
+            foreach (var (often, power) in Gusts) sum += power * Math.Sin(2 * Math.PI * (dur > 0 ? Math.Max(1, Math.Floor(often * dur + .5)) / dur : often) * (t - x / GustSpeed));
+            return sum;
+        }
+
         // 흔들림: 본 끝에 용수철로 매단 추를 달고, 본이 그 추를 바라보게 한다
         void SolvePhysics(Constraint k, double mix, double dt)
         {
@@ -477,18 +502,32 @@ namespace Bone2D
                 if (!s.on) s = new Bob { on = true, x = rx, y = ry, restX = rx, restY = ry };
                 // 관성 1이면 본이 움직일 때 끝이 제자리에 남으려 하고, 0이면 그대로 따라간다
                 s.x += (rx - s.restX) * (1 - k.inertia); s.y += (ry - s.restY) * (1 - k.inertia);
+                // 움직이는 쪽과 빠르기(0~1). 1초에 300픽셀이면 절반이고 아무리 빨라도 1을 넘지 않아서, 순간이동해도 머리카락이 뒤집히지 않는다
+                double went = Or1(Size(rx - s.restX, ry - s.restY) + 300 * dt), sx = (rx - s.restX) / went, sy = (ry - s.restY) / went;
                 s.restX = rx; s.restY = ry;
+                // 끌림, 바람결, 매달림은 본의 길이만큼 먹는다: 같은 길이의 머리카락은 마디 수가 달라도 똑같이 휜다
+                double per = k.strength * L * L / 100, px = k.wind, py = -k.gravity;
+                px -= sx * k.drag * Mat.Rad * per; py -= sy * k.drag * Mat.Rad * per;
+                if (k.gust != 0) px += Gust(m.x) * k.gust * Mat.Rad * per;
+                if (k.hang != 0) // 그린 자세에서 이미 균형이 잡힌 중력. 몸이 기울어서 어긋난 만큼만 끌어내린다
+                {
+                    var s0 = data.setup[n];
+                    double a = m.Dir * Mat.Rad, b = s0.Dir * Mat.Rad, flip = m.Det * s0.Det < 0 ? -1 : 1;
+                    px += k.hang * per * (Math.Cos(a) * Math.Sin(b) - Math.Sin(a) * Math.Cos(b) * flip);
+                    py += k.hang * per * (Math.Sin(a) * Math.Sin(b) + Math.Cos(a) * Math.Cos(b) * flip - 1);
+                }
                 for (int i = 0; i < steps; i++)
                 {
-                    s.vx = (s.vx + ((rx - s.x) * k.strength + k.wind) * h) * keep;
-                    s.vy = (s.vy + ((ry - s.y) * k.strength - k.gravity) * h) * keep;
+                    s.vx = (s.vx + ((rx - s.x) * k.strength + px) * h) * keep;
+                    s.vy = (s.vy + ((ry - s.y) * k.strength + py) * h) * keep;
                     s.x += s.vx * h; s.y += s.vy * h;
                     double d = Or1(Size(s.x - m.x, s.y - m.y)), ux = (s.x - m.x) / d, uy = (s.y - m.y) / d, along = s.vx * ux + s.vy * uy;
                     s.x = m.x + ux * L; s.y = m.y + uy * L;
                     s.vx -= ux * along; s.vy -= uy * along;
                 }
                 bobs[n] = s;
-                Place(n, m.Spun(Wrap(Angle(m.x, m.y, s.x, s.y) - m.Dir) * mix));
+                double bent = Wrap(Angle(m.x, m.y, s.x, s.y) - m.Dir);
+                Place(n, m.Spun((k.limit != 0 ? k.limit * Math.Tanh(bent / k.limit) : bent) * mix));
             }
         }
 

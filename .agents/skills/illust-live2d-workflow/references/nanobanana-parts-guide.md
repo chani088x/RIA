@@ -4,14 +4,11 @@
 
 ---
 
-## 1. 사전 준비 & 크로마키 배경색 결정
+## 1. 사전 준비
 
 1. 작업 폴더 `<이름>-parts`를 만든다.
 2. 원본에 배경이 있으면 먼저 캐릭터만 남기고 단색 배경으로 치환해 `원본.png`로 저장한다. (이미 단색/투명 배경이면 그대로 `원본.png` 복사)
-3. **크로마키 배경색 결정 (전 부위 통일)**:
-   - 기본: 순수 마젠타 `#FF00FF`
-   - 캐릭터에 분홍·보라 계열 색이 많으면: 순수 초록 `#00FF00`
-   - **한 캐릭터의 모든 파츠는 반드시 동일한 배경색**을 사용한다.
+3. **배경은 투명 PNG**: 나노바나나 3은 투명 PNG를 낸다. 사이트나 도구가 투명을 지우고 주면(두 번까지 다시) 그 캐릭터는 단색으로 뽑는다: 기본은 마젠타 `#FF00FF`, 분홍·보라가 많으면 초록 `#00FF00`, 모든 부위에 같은 색.
 4. 원본을 눈으로 보고 **실제로 그림에 존재하는 부위만** 체크리스트로 추린다. 없는 부위는 만들지 않는다.
 
 ---
@@ -48,23 +45,25 @@
 
 ## 3. 나노바나나(`image-generator`) 프롬프트 템플릿
 
-부위마다 반드시 `원본.png`를 참조 이미지로 첨부하고 `{부위}`, `{설명}`, `{배경색}`만 채워 호출한다:
+부위마다 반드시 `원본.png`를 참조 이미지로 첨부하고 `{부위}`, `{설명}`만 채워 호출한다:
 
 ```text
 Edit this illustration. Output ONLY the character's {부위}: {설명}.
 Rules:
 - Keep the exact same canvas size, aspect ratio, framing and scale as the input. The part must stay at exactly the same pixel position. Do not center, crop, zoom or rotate it.
-- Erase everything that is not this part and fill it with flat pure {배경색 설명 및 HEX, 예: green #00FF00 또는 magenta #FF00FF}. No gradient, no shadow, no outline glow, no text.
+- Erase everything that is not this part and leave it fully transparent. Return a real PNG with an alpha channel. Do not paint a checkerboard pattern, a white or colored backdrop, a shadow, an outline glow or any text.
 - Where this part was hidden behind something else, paint the hidden area so the part is complete, continuing the original line art, colors and shading.
 - Do not redraw or restyle the visible area. Keep the original lines and colors exactly.
 ```
+
+단색으로 뽑을 때는 투명을 말하는 문장을 `fill it with flat pure magenta #FF00FF. No gradient, no shadow, no outline glow, no text.`로 바꾼다.
 
 ### 입 모양(`입-다문`, `입-조금`, `입-크게`)은 따로 뽑는다
 
 위 템플릿을 쓰지 않는다. `입.png`가 통과한 뒤 모양마다 이렇게 한다:
 1. `원본.png`에서 얼굴만 3:4로 크게 잘라 **새 대화에** 첨부한다(잘라 낸 칸의 자리와 크기를 적어 둔다). 전신 그림을 주면 입의 자리가 흔들린다.
 2. `illust2anim/나노바나나-레이어분할.md`의 입 모양 지시문에 표의 `{모양}`, `{자리}`를 넣어 보낸다.
-3. 받은 그림을 배경색으로 채운 원본 크기 캔버스의 같은 칸에 크기를 맞춰 붙이고 `입-다문.png`처럼 저장한다.
+3. 받은 그림을 원본 크기의 투명한 캔버스의 같은 칸에 크기를 맞춰 붙이고 `입-다문.png`처럼 저장한다.
 4. 얼굴 위에 `입.png`와 번갈아 놓아 본다: 가운데와 기울기가 같고, 다문 입 선이 벌린 입의 위아래 끝 사이에 있어야 한다.
 
 ---
@@ -74,7 +73,7 @@ Rules:
 생성된 이미지를 `read_file`로 열어 `원본.png`와 비교한다. 하나라도 실패하면 재생성한다 (**같은 부위 최대 3회**):
 - [ ] **크기·비율·위치 일치**: 캔버스 크기/비율이 같고, 부위가 원본과 정확히 같은 픽셀 위치에 있는가?
 - [ ] **혼입 없음**: 다른 부위가 섞여 있지 않은가? (예: 팔에 옷자락, 얼굴에 눈 잔존)
-- [ ] **배경 순색**: 지정한 단색(`#FF00FF` 또는 `#00FF00`) 외에 그라데이션·그림자·무늬가 없는가?
+- [ ] **배경 투명**: 파일에 진짜 알파가 있는가(바둑판 무늬나 흰 바탕을 그려 넣지 않았는가)? 단색으로 뽑았으면 그라데이션·그림자·무늬가 없는가?
 - [ ] **화풍 유지**: 원래 보이던 영역의 선화·색감이 변하지 않았는가?
 
 > 눈·눈썹·코·입 등 아주 작은 부위가 3회 시도 후에도 위치가 어긋나면 건너뛰고 사용자에게 알린다.

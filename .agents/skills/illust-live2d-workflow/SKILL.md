@@ -4,7 +4,7 @@ description: >-
   End-to-end workflow skill that turns an illustration (character, background, object or monster;
   also a parts folder, PSD, or .bones.json project) into a polished Live2D-style animation in bone2d.
   Nine stages: split scene, read the pose and set motion ranges, layer separation
-  (Nanobanana image-generator or GPT Image), bones and controllers, face, motion, physics, video,
+  (Nanobanana on the official Gemini site), bones and controllers, face, motion, physics, video,
   join and export. Every stage ends with a visual check that the agent does itself.
   Use when the user gives an illustration or parts folder and asks to run the full Live2D
   animation pipeline, resume layer splitting, or produce a finished animated character video.
@@ -21,6 +21,7 @@ description: >-
 - Live2D급 2.5D·호흡·눈깜빡임·물리·커브 고도화 (필수 연계): [spine2d-live2d-animating](../spine2d-live2d-animating/SKILL.md)
 - 고개와 몸을 돌릴 때 2D를 3D처럼 보이게 하는 깊이, 뒷머리, 아홉 방향 검사: [live2d-angle-depth](../live2d-angle-depth/SKILL.md)
 - 기울거나 비스듬히(3/4) 그린 얼굴, 게임용 정점 줄이기: [live2d-asymmetric-game-rigging](../live2d-asymmetric-game-rigging/SKILL.md)
+- 손, 작은 동물, 사물, 격자 없는 얼굴과 몸에 본 둘로 2.5D 주기: [turn-bones-25d](../turn-bones-25d/SKILL.md)
 
 ---
 
@@ -87,8 +88,8 @@ description: >-
 
 ## Stage 2. 레이어 분할 (Layer Separation)
 
-레이어는 나노바나나(`image-generator`)나 GPT Image로만 나눈다. [nanobanana-parts-guide.md](./references/nanobanana-parts-guide.md)를 그대로 따른다:
-1. `<이름>-parts` 폴더에 `원본.png`를 준비하고 크로마키 배경색(`#FF00FF` 또는 분홍·보라가 많으면 `#00FF00`)을 통일 결정한다.
+레이어는 나노바나나(`image-generator`)로만 나눈다. 기본은 Gemini 공식 사이트이고, GPT Image나 드리미나 같은 다른 곳은 사용자가 쓰라고 했을 때만 쓴다. [nanobanana-parts-guide.md](./references/nanobanana-parts-guide.md)를 그대로 따른다:
+1. `<이름>-parts` 폴더에 `원본.png`를 준비한다. 부위는 **투명 PNG**로 뽑는다(사이트가 투명을 지우고 줄 때만 단색 배경).
 2. 원본에 실제로 존재하는 부위만 추려 `resume_plan.md`에 체크리스트를 기록한다.
 3. Stage 1의 범위만큼 관절 속을 더 그리게 한다: 축을 가운데로 그 부위 굵기의 반만큼 둥글게. 부위마다 `image-generator`에 `원본.png`를 첨부해 생성하고, **받는 즉시 `read_file`로 원본과 비교 검수**한다(실패 시 최대 3회 재생성).
 4. **입 모양을 더 뽑는다**(입이 보이는 그림이면 기본으로 한다): 원본이 벌린 입이면 `입-다문`(필수)과 `입-조금`, 다문 입이면 `입-크게`(필수)와 `입-조금`. `입.png`가 통과한 뒤, 전신이 아니라 **얼굴만 크게 자른 그림**을 새 대화에 첨부한다. 지시문은 `illust2anim/나노바나나-레이어분할.md`의 입 모양 표.
@@ -134,7 +135,7 @@ description: >-
 설계도로 안 되는 것은 `다듬기.js`에 적는다(`i2a parts`와 `i2a rig`가 매번 이어서 실행한다). 그림마다 볼 것의 목록과 파일의 틀은 `illust2anim/skill/illust2anim/SKILL.md`의 5번, 끝까지 손질한 보기는 같은 폴더의 `다듬기-예시.js`에 있다.
 
 **`spine2d-live2d-animating` 스킬**([SKILL.md](../spine2d-live2d-animating/SKILL.md) 및 [bone2d-mapping.md](../spine2d-live2d-animating/references/bone2d-mapping.md))을 적용해 자동 리깅의 뻣뻣한 움직임을 Live2D 수준으로 끌어올린다:
-1. **본·제약 교정**: 어긋난 관절 `moveBone` 보정, 2.5D 시차 `follow`(전경 `+110~130%`, 눈 `+75~85%`, 뒷머리/귀 `-40~-100%`).
+1. **본·제약 교정**: 어긋난 관절 `moveBone` 보정, 2.5D 시차 `follow`(전경 `+110~130%`, 눈 `+75~85%`, 뒷머리/귀 `-40~-100%`, `local: true`). 손과 사물은 [turn-bones-25d](../turn-bones-25d/SKILL.md).
 2. **`대기` (Track 0, 3~4초 루프)**: 비대칭 호흡(들이쉬기 ~43% / 내쉬기 ~57%) + 계층별 2~6프레임 순차 오프셋(`골반 → 가슴 → 어깨 → 팔/손 → 머리 → 머리카락/옷`) + 부드러운 커브(`부드럽게`) + 루프 시작/끝 값·기울기 일치.
 3. **`눈깜빡임` (Track 1, 오버레이)**: 대기 클립과 분리, 빠른 감김 → 1~2f 닫힘 스쿼시 → 열림 오버슈트 → 안착 + 눈동자 미세 반동.
 4. **`둘러보기` / 표정 (Track 2)**: 시선 선행(3~5f) → 고개 후행. 얼굴 메시와 눈·코·입이 원래 모양을 지킨 채 함께 돈다. 값은 그림마다 보고 맞추고 `references/commands-and-gates.md`의 "고개 돌리기 검토"를 거친다. 기울임은 `±1~2°`.

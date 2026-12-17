@@ -175,6 +175,13 @@ w = B.solve(d, ps).world;
 same(w.a, B.mul(B.mul(w.t, B.inv(s0.t)), s0.a));
 d.transform[0].mix = [0, .5, 0]; w = B.solve(d, { ...ps, transform: { f: { mix: [0, .5, 0] } } }).world;
 same(w.a.slice(0, 4), s0.a.slice(0, 4));
+{ // 제자리에서 따라가기(local): 타깃이 스스로 움직인 만큼만, 화면에서 본 방향 그대로 더한다. 음수면 반대로 간다
+  const bones = [bone('머리', null, { rot: 90 }), bone('돌림', '머리', { x: 100, y: -300 }), bone('눈대', '머리', { x: 20, rot: -40 }), bone('눈', '눈대', { x: 30 }), bone('뒤', '머리', { x: 80, y: -300 })], f = (n, v) => ({ name: n, bones: [n], target: '돌림', mix: [v, v, v], local: true }), d = B.validate(doc(bones, { transform: [f('눈', .5), f('뒤', -1)] }));
+  const rest = B.setupWorld(d), at = move => { const ps = B.samplePose(d, null, 0); move(ps.bones); return B.solve(d, ps).world; }, gone = (w, n) => [w[n][4] - rest[n][4], w[n][5] - rest[n][5]], turned = (w, n) => B.wrap((Math.atan2(w[n][1], w[n][0]) - Math.atan2(rest[n][1], rest[n][0])) / B.RAD);
+  let w = at(b => { b.돌림.x += 10; b.돌림.y -= 20; }); same(gone(w, '돌림'), [20, 10]); same(gone(w, '눈'), [10, 5]); same(gone(w, '뒤'), [-20, -10]);
+  w = at(b => { b.돌림.rot += 30; b.돌림.sx = b.돌림.sy = 1.2; }); same(gone(w, '눈'), [0, 0]); near(turned(w, '눈'), 15); near(turned(w, '뒤'), -30); near(Math.hypot(w.눈[0], w.눈[1]), 1.1); near(Math.hypot(w.뒤[0], w.뒤[1]), .8); // 돌려도 자리를 지킨다
+  w = at(b => { b.머리.rot += 25; }); const plain = B.solve({ ...d, transform: [] }, { ...B.samplePose({ ...d, transform: [] }, null, 0), bones: { ...B.samplePose(d, null, 0).bones, 머리: { ...d.bones[0], rot: 115 } } }).world; same(w.눈, plain.눈); same(w.뒤, plain.뒤); // 머리를 따라 도는 것은 더하지 않는다
+}
 
 // 경로: 곧은 선 위에 늘어놓고, 위치 1이면 끝을 지나 같은 방향으로 이어진다
 const line = { path: true, closed: false, w: 100, h: 100, x: 0, y: 0, rot: 0, sx: 1, sy: 1, uvs: [.5, .5, 1.5, .5, 2.5, .5], tris: [], hull: 3 };
@@ -201,6 +208,23 @@ near(pp.world.a[1], 0, 1e-3);
 pp.move(0, 30); pp.update(1 / 60); assert(pp.world.a[1] < -.3);
 for (const s of [5000, 0]) { d.physics[0].strength = s; d.physics[0].gravity = 900; pp = new B.Player(d); for (let i = 0; i < 200; i++) pp.update(.1); assert(Number.isFinite(pp.world.a[0])); }
 assert(pp.world.a[1] < -.99, '탄력이 없으면 중력으로 축 늘어진다');
+// 매달림: 그린 자세에서는 힘이 없고, 몸을 기울이면 아래로 늘어진다. 길이가 같으면 마디 수가 달라도 같은 만큼 늘어진다
+{ const down = { ...bone('r', null), rot: -90, len: 0 }, chain = n => Array.from({ length: n }, (_, i) => ({ ...bone(`c${i}`, i ? `c${i - 1}` : 'r', i ? 600 / n : 0), len: 600 / n }));
+  const make = (n, more) => doc([down, ...chain(n)], { physics: [{ name: 'k', bones: chain(n).map(b => b.name), inertia: .4, strength: 60, damping: .12, gravity: 0, wind: 0, hang: 0, gust: 0, limit: 0, mix: [1], ...more }],
+    anims: { tilt: { bones: { r: { rotate: [{ t: 0, v: [0] }, { t: .5, v: [30] }] } } }, idle: { bones: { r: { rotate: [{ t: 0, v: [0] }, { t: 2, v: [0] }] } } } } });
+  const bend = (p, n) => B.wrap(Math.atan2(p.world[`c${n - 1}`][1], p.world[`c${n - 1}`][0]) / B.RAD + 90), run = (p, s) => { for (let i = 0; i < s * 60; i++) p.update(1 / 60); return p; };
+  near(bend(run(new B.Player(make(6, { hang: .5 })), 2), 6), 0, 1e-6);
+  const tilt = (n, more) => { const p = new B.Player(make(n, more)); p.play('tilt', 0, false); return bend(run(p, 8), n); };
+  near(tilt(6, {}), 30, .01); const [six, twelve] = [6, 12].map(n => tilt(n, { hang: .5 })); assert(six > 0 && six < 6 && Math.abs(six - twelve) < 1.5, `매달림 ${six}, ${twelve}`);
+  // 바람결: 가만히 있어도 흔들리고, 반복 동작의 끝과 처음이 이어진다. 한계는 본 하나가 휘는 각도를 막는다. 에디터처럼 air 없이 풀면 불지 않는다
+  const p = new B.Player(make(6, { gust: 3 })); p.play('idle'); run(p, 10); const seen = []; for (let i = 0; i < 120; i++) { p.update(1 / 60); seen.push(bend(p, 6)); } p.update(1 / 60);
+  assert(Math.max(...seen) - Math.min(...seen) > 4, '바람결에 흔들려야 한다'); near(bend(p, 6), seen[0], .02);
+  const hard = make(1, { gravity: 0, wind: 90000, limit: 12 }), q = run(new B.Player(hard), 5); assert(bend(q, 1) > 11 && bend(q, 1) <= 12, '한계를 넘지 않는다');
+  const calm = make(6, { gust: 9, wind: 500, gravity: 300 }), phys = {}; let w; for (let i = 0; i < 60; i++) w = B.solve(calm, B.samplePose(calm, null, 0), { phys, dt: 1 / 60, hold: 'c3' }).world; near(w.c5[0], 0, 1e-9); assert(!phys.c3 && phys.c4, '잡은 본은 흔들지 않는다');
+  // 끌림: 움직이면 뒤로 쓸리고 멈추면 돌아온다. 마디 수가 달라도 같은 만큼 휜다. 게임에서 옮겨도(move) 똑같다
+  const swept = n => { const p = new B.Player(make(n, { inertia: 0, drag: 8 })); for (let i = 0; i < 40; i++) { p.move(6, 0); p.update(1 / 60); } const a = bend(p, n); run(p, 8); near(bend(p, n), 0, .01); return a; }, [few, many] = [4, 12].map(swept);
+  assert(few < -4 && Math.abs(few / many - 1) < .2, `끌림 ${few}, ${many}`);
+  const old = make(1); for (const n of ['drag', 'hang', 'gust', 'limit']) delete old.physics[0][n]; B.upgrade(old); assert.deepEqual([old.physics[0].drag || old.physics[0].hang, old.physics[0].gust, old.physics[0].limit], [0, 0, 0]); }
 
 // 이벤트: 건너뛴 프레임과 반복에서도 한 번씩, 순서대로
 d = doc([bone('a', null)], { anims: { x: { events: { 발: { fire: [{ t: 0, v: '왼' }, { t: .5, v: '오' }] }, 끝: { fire: [{ t: 1, v: '' }] } } } } });
@@ -272,6 +296,29 @@ const close = (a, b, e = 1e-4) => { assert.equal(a.length, b.length); a.forEach(
 const quad = (image, o) => ({ image, x: 0, y: 0, rot: 0, sx: 1, sy: 1, ...o }), slotOf = (name, b) => ({ name, bone: b, att: name, color: [1, 1, 1, 1], blend: 'normal' });
 const rig = () => { const d = C.blank(); Object.assign(d, doc([bone('root', null), bone('팔', 'root', { x: 20, y: 30, rot: 40, sx: 1.2 }), bone('손', '팔', { x: 50, rot: -20, shx: 10 })], { images: { 그림: { w: 10, h: 20 } }, slots: [slotOf('팔', '팔'), slotOf('손', '손')], skins: { default: { 팔: { 팔: quad('그림') }, 손: { 손: quad('그림', { x: 25 }) } } } })); return d; };
 const artOf = d => { const w = B.setupWorld(d); return d.slots.map(s => B.worldVerts(d, w, w, s, B.attachment(d, 'default', s.name, s.att), undefined)).map(v => [...v]); };
+{ // 메시 안쪽의 선: 아무 데나 그어도 변으로 남고, 넓이와 외곽선은 그대로다. 막힌 선은 못 긋는다
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, area = (p, t) => { let s = 0; for (let i = 0; i < t.length; i += 3) { const [a, b, c] = [p[t[i]], p[t[i + 1]], p[t[i + 2]]], v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); assert(v > 0); s += v; } return s; };
+  const cross = (p, q, r, s) => { const t = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])); return t(p, q, r) !== t(p, q, s) && t(r, s, p) !== t(r, s, q); };
+  for (let round = 0; round < 40; round++) {
+    const pts = [...Array.from({ length: 16 }, (_, i) => [100 + 95 * Math.cos(i * Math.PI / 8), 100 + 95 * Math.sin(i * Math.PI / 8)]), ...Array.from({ length: 60 }, () => [50 + 100 * rnd(), 50 + 100 * rnd()])], lines = [];
+    for (let k = 0; k < 40; k++) { const l = [Math.floor(rnd() * pts.length), Math.floor(rnd() * pts.length)]; if (l[0] !== l[1] && !lines.some(m => m.some(i => l.includes(i)) || cross(...l.map(i => pts[i]), ...m.map(i => pts[i])))) lines.push(l); }
+    const plain = G.triangulate(pts, 16), t = G.triangulate(pts, 16, lines); assert(lines.length > 3); near(area(pts, t), area(pts, plain)); assert.equal(t.length, plain.length); for (const l of lines) assert(G.joined(pts, t, ...l), '선이 사라졌다');
+  }
+  const p = new Project(); p.srcs.원 = 'data:image/png;base64,'; p.doc.images = { 원: { w: 200, h: 200 } }; p.doc.bones = [bone('뿌리', null, { x: 40, rot: 25, len: 10 }), bone('돌림', '뿌리', { len: 60 })];
+  p.doc.slots = [slotOf('원', '뿌리')]; p.doc.skins = { default: { 원: { 원: { ...quad('원', { x: 12, rot: -10, sx: 1.2 }), ...G.gridMesh(6, 6, 200, 200) } } } }; const at = () => p.doc.skins.default.원.원, home = () => { const g = at(), w = B.setupWorld(p.doc); return B.worldVerts(p.doc, w, w, p.doc.slots[0], g); }, v = home(), mid = [0, 1].map(k => { const a = [...v].filter((_, i) => i % 2 === k); return (Math.min(...a) + Math.max(...a)) / 2; });
+  const up = [mid[0] + 7, mid[1] - 60], down = [mid[0] - 9, mid[1] + 55], there = () => { const g = at(), w = home(), P = i => [w[i * 2], w[i * 2 + 1]]; for (const l of g.lines) assert(G.joined(Array.from({ length: w.length / 2 }, (_, i) => P(i)), g.tris, ...l)); return g.lines.flat().map(P); };
+  p.edit([{ op: 'bind', slots: '원', bones: ['뿌리', '돌림'] }, { op: 'line', slots: '원', points: [up, down], gap: 15 }]); const n = at().lines.length; assert(n > 5);
+  for (const q of there()) assert(G.distSeg(...q, ...up, ...down) < 5); // 가까운 정점을 빌려 쓴 만큼만 벗어난다
+  for (const b in at().weights) assert.equal(at().weights[b].length, at().uvs.length / 2);
+  const was = JSON.stringify(p.doc); assert.throws(() => p.edit([{ op: 'line', slots: '원', points: [[mid[0] - 50, mid[1] + 3], [mid[0] + 50, mid[1] + 3]], gap: 500 }]), /막혀/); assert.equal(JSON.stringify(p.doc), was); assert.throws(() => p.edit([{ op: 'line', slots: '원', points: [mid, [mid[0] + 900, mid[1]]] }]), /밖으로/);
+  const E = C.edit(() => p.doc), c = E.attOf('원'); E.deleteVertices(c, [at().lines[2][0]]); assert.equal(at().lines.length, n - 2); there(); B.validate(p.doc); // 지운 점에 닿은 선만 없어지고 번호가 맞는다
+  p.edit([{ op: 'bind', slots: '원', bones: ['뿌리', '돌림'] }]); there(); assert(!C.plan(p.doc, 'x').json.includes('"lines"')); // 다시 연결하며 정점이 늘고 번호가 바뀌어도 남는다. 게임 파일에는 넣지 않는다
+  p.edit([{ op: 'line', slots: '원', clear: true }]); assert(!at().lines && at().tris.length); }
+{ // 본의 색: 이어진 마디는 같고, 갈라진 것끼리는 다르다. 자세를 바꿔 잡아도 남의 색은 그대로다
+  const d = C.blank(); d.bones = [bone('몸', null, { len: 100 }), bone('위팔', '몸', { x: 80, y: 30, len: 50 }), bone('아래팔', '위팔', { x: 50, len: 40 }), bone('소매', '위팔', { x: 50, len: 20 }), bone('다리', '몸', { y: -20, len: 60 }), ...Array.from({ length: 12 }, (_, i) => bone('가닥' + i, '몸', { x: 10 + i, y: 40, len: 30 }))];
+  const c = C.boneColors(d), far = (a, b) => Math.hypot(...c[a].map((v, i) => v - c[b][i])); assert(d.bones.every(b => c[b.name].length === 3 && c[b.name].every(v => v >= 0 && v <= 255)));
+  assert.deepEqual(c.아래팔, c.위팔); for (const [a, b] of [['위팔', '몸'], ['소매', '위팔'], ['다리', '위팔'], ...Array.from({ length: 11 }, (_, i) => ['가닥' + i, '가닥' + (i + 1)])]) assert(far(a, b) > 80, `${a}과 ${b}의 색이 비슷하다`);
+  d.bones[2].x = 70; const moved = C.boneColors(d); assert.deepEqual([moved.위팔, moved.다리, moved.가닥5], [c.위팔, c.다리, c.가닥5]); assert.notDeepEqual(moved.아래팔, c.위팔); }
 { // 본만 옮기기: 본을 어떻게 바꿔도 그림과 자식 본은 제자리
   const d = rig(), E = C.edit(() => d), art = artOf(d), hand = B.setupWorld(d).손;
   E.alone('팔', b => Object.assign(b, { x: 5, rot: 110, sx: 2 }));

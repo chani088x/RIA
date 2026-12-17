@@ -41,10 +41,33 @@ def halve(img):
 ORDER = ['묶은머리', '뒷머리', '날개', '꼬리', '다리', '신발', '목', '몸통', '하의', '상의', '옆머리', '목장식', '팔', '귀', '얼굴', '입', '코', '흰자', '눈동자', '눈테두리', '아래속눈썹', '속눈썹', '눈썹', '안경', '귀걸이', '앞머리', '머리장식', '소품']
 
 
+def clear(im):
+    """투명한 곳이 정말 있는 그림인가"""
+    return im.mode in ('RGBA', 'LA') and np.asarray(im.getchannel('A')).min() < 250
+
+
+def checkered(im):
+    """투명한 척 그려 넣은 회색 바둑판 무늬인가: 테두리가 두 가지 밝은 회색으로만 되어 있다"""
+    if clear(im): return False
+    c = np.asarray(im.convert('RGB')).astype(int); k = max(2, min(c.shape[:2]) // 100)
+    edge = np.concatenate([c[:k].reshape(-1, 3), c[-k:].reshape(-1, 3), c[:, :k].reshape(-1, 3), c[:, -k:].reshape(-1, 3)]); v = edge.mean(1); lo, hi = np.percentile(v, [10, 90])
+    return bool(12 <= hi - lo < 120 and (np.ptp(edge, 1) < 16).mean() > .95 and (np.minimum(abs(v - lo), abs(v - hi)) < (hi - lo) / 4).mean() > .9)
+
+
+def mark(on):
+    """Gemini는 오른쪽 아래 구석에 작은 ✦ 표시를 찍는다. 그 구석에만 있는 작은 덩어리는 부위가 아니다"""
+    import cv2
+    h, w = on.shape; n, lab, stat, _ = cv2.connectedComponentsWithStats(on.astype(np.uint8)); out = np.zeros_like(on)
+    for i in range(1, n):
+        x, y, _, _, area = stat[i]
+        if x > w * .82 and y > h * .85 and area < w * h * .004 and area < stat[1:, cv2.CC_STAT_AREA].max(): out |= lab == i
+    return out
+
+
 def key_out(im, model):
     """배경을 지운다. 테두리가 한 가지 색이면 그 색을 빼고(작은 부위도 정확하다), 아니면 BEN3를 쓴다."""
     import cv2
-    if im.mode in ('RGBA', 'LA') and np.asarray(im.getchannel('A')).min() < 250: return np.asarray(im.convert('RGBA')).copy()
+    if clear(im): rgba = np.array(im.convert('RGBA')); rgba[mark(rgba[..., 3] > 25)] = 0; return rgba
     c = np.asarray(im.convert('RGB')).astype(np.float32); h, w = c.shape[:2]; k = max(2, min(h, w) // 100)
     edge = np.concatenate([c[:k].reshape(-1, 3), c[-k:].reshape(-1, 3), c[:, :k].reshape(-1, 3), c[:, -k:].reshape(-1, 3)]); bg = np.median(edge, 0)
     if np.percentile(np.abs(edge - bg).max(1), 90) < 24:
@@ -76,12 +99,7 @@ def key_out(im, model):
                 spill = np.minimum(spill, np.maximum(np.clip(1 - low / np.maximum(ref, 1), 0, 1), 1 - np.clip((ref - 140) / 50, 0, 1)))  # 견줄 안쪽이 없거나(가는 가닥) 어두우면(속눈썹, 짙은 옷) 이 판단은 쓰지 않는다
             a = np.where(d > 20, np.where(near, 1 - spill, 1), 0); inner = a >= 1
         edge = (a > 0) & ~inner; c[edge] = np.clip((c[edge] - bg * (1 - a[edge, None])) / a[edge, None], 0, 255)
-        # Gemini는 오른쪽 아래 구석에 작은 ✦ 표시를 찍는다. 그 구석에만 있는 작은 덩어리는 부위가 아니다
-        n, lab, stat, _ = cv2.connectedComponentsWithStats((a > .1).astype(np.uint8))
-        for i in range(1, n):
-            x, y, bw, bh, area = stat[i]
-            if x > w * .82 and y > h * .85 and area < w * h * .004: a[lab == i] = 0
-        a[a <= .1] = 0  # 덩어리에 못 든 옅은 찌꺼기
+        a[mark(a > .1)] = 0; a[a <= .1] = 0  # 구석의 표시와, 덩어리에 못 든 옅은 찌꺼기
         return np.dstack([c, a * 255]).round().astype(np.uint8)
     _, mask = model().inference(im.convert('RGB'))
     return np.dstack([c, np.asarray(mask.convert('L').resize(im.size, Image.LANCZOS))]).astype(np.uint8)
@@ -116,11 +134,13 @@ def gather(folder, out):
     if not files: sys.exit(f'{folder}에 부위 그림이 없습니다')
     sizes = [Image.open(os.path.join(folder, f)).size for f in files]
     W, H = Image.open(os.path.join(folder, origs[0])).size if origs else max(set(sizes), key=sizes.count)  # 원본이 있으면 그 크기가 캔버스
-    items = []
+    items = []; solid = []
     for f in files:
         stem = os.path.splitext(f)[0]; num = re.match(r'(\d+)[\s_.-]+', stem); name = stem[num.end():] if num else stem
         tag, _, side = name.partition('-'); name = {'l': '왼', 'r': '오른'}.get(side, '') + NAMES[tag] if tag in NAMES else name.replace('_', ' ').strip()  # 영어 태그로 온 이름도 받는다
         im = Image.open(os.path.join(folder, f)); note = ''
+        if name != '배경' and checkered(im): sys.exit(f'{f}: 투명 배경 대신 바둑판 무늬가 그려져 있습니다. 다시 뽑아 주세요')
+        if name != '배경' and not clear(im): solid.append(stem)
         if im.size != (W, H):
             note = f'크기 {im.size[0]}×{im.size[1]} → {W}×{H}' + (', 가로세로 비율이 달라 찌그러집니다' if abs(im.width / im.height - W / H) > .02 * W / H else '')
             im = im.resize((W, H), Image.LANCZOS)
@@ -153,6 +173,7 @@ def gather(folder, out):
         said.append(it['name'] + (f" ({it['note']})" if it['note'] else ''))
     os.makedirs(out, exist_ok=True); psd.save(os.path.join(out, 'layers.psd'))
     print(f'레이어 {len(said)}장, 뒤에서 앞으로: ' + ', '.join(said))
+    if solid: print(f'투명하지 않은 그림 {len(solid)}장은 배경색을 지웠습니다: ' + ', '.join(solid))
     if body is not None and missing > .03: print(f'원본의 {missing:.0%}가 어느 부위에도 없습니다. 빠진 부위가 있는지 확인해 주세요')
 
 

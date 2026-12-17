@@ -21,10 +21,19 @@ new ResizeObserver(() => { // 타임라인이 열려 화면이 낮아지면 그�
   redraw();
 }).observe(stage);
 
+// 재생하지 않을 때도 본이나 값을 만지면 머리카락과 옷이 물리로 따라온다. 잡고 있는 본은 손을 그대로 따르고, 중력과 바람은 그린 자세를 흐트러뜨려서 뺀다
+const sim = { phys: {}, world: null };
+// dt초만큼 진행하고, 아직 움직이는 중이면 true
+function swing(dt) {
+  if (!S.live || S.player || S.alone || !S.doc.physics.length || !['move', 'rotate', 'scale'].includes(S.tool)) { sim.phys = {}; sim.world = null; return false; }
+  const was = sim.world, tip = (w, b) => apply(w[b.name], b.len, 0);
+  sim.world = solve(S.doc, posed(S.t), { skin: S.skin, phys: sim.phys, dt, hold: drag && !drag.free && S.sel?.type === 'bone' ? S.sel.name : null }).world;
+  return S.doc.bones.some(b => !was?.[b.name] || dist(tip(was, b), tip(sim.world, b)) > .03);
+}
 // 지금 화면에 보이는 포즈. raw는 파라미터의 모양을 더하기 전이라, 키로 넣을 값은 여기서 잰다
 function now() {
   const pose = S.player ? S.player.pose : posed(S.t), raw = S.player ? pose : samplePose(S.doc, anim(), S.t);
-  return { pose, raw, world: S.player ? S.player.world : solve(S.doc, pose, { skin: S.skin }).world, setup: setupWorld(S.doc) };
+  return { pose, raw, world: S.player ? S.player.world : { ...solve(S.doc, pose, { skin: S.skin }).world, ...sim.world }, setup: setupWorld(S.doc) };
 }
 // 편집 중에 숨긴 슬롯은 투명한 것으로 친다
 const seen = pose => S.hide.size ? { ...pose, slots: Object.fromEntries(Object.entries(pose.slots).map(([n, s]) => [n, S.hide.has(n) ? { ...s, color: [1, 1, 1, 0] } : s])) } : pose;
@@ -97,29 +106,7 @@ function drawShapes(f) {
     cx.setLineDash([]);
   }
 }
-function drawBones(f) {
-  const targets = new Set([...S.doc.ik, ...S.doc.transform].map(k => k.target)), col = ink();
-  for (const b of S.doc.bones) {
-    const a = toScreen([f.world[b.name][4], f.world[b.name][5]]), t = toScreen(tipOf(f, b)), L = dist(a, t);
-    const on = S.sel?.type === 'bone' && S.sel.name === b.name;
-    cx.lineWidth = on ? 2 : 1.3; cx.strokeStyle = on || hover === b.name ? col : 'rgba(30,36,43,.85)';
-    cx.fillStyle = on ? col : 'rgba(255,255,255,.6)';
-    cx.beginPath();
-    if (L > 4) {
-      const u = [(t[0] - a[0]) / L, (t[1] - a[1]) / L], w = Math.min(7, 3 + L * .05), m = Math.min(L * .2, 14);
-      const p = [a[0] + u[0] * m, a[1] + u[1] * m];
-      cx.moveTo(...a); cx.lineTo(p[0] - u[1] * w, p[1] + u[0] * w); cx.lineTo(...t); cx.lineTo(p[0] + u[1] * w, p[1] - u[0] * w); cx.closePath();
-      cx.fill(); cx.stroke(); cx.beginPath();
-    }
-    cx.arc(...a, targets.has(b.name) ? 8 : 3.5, 0, 7);
-    if (targets.has(b.name)) { cx.moveTo(a[0] - 12, a[1]); cx.lineTo(a[0] + 12, a[1]); cx.moveTo(a[0], a[1] - 12); cx.lineTo(a[0], a[1] + 12); }
-    cx.fill(); cx.stroke();
-    if (on || hover === b.name) {
-      cx.font = '12px "Malgun Gothic", sans-serif'; cx.lineWidth = 3; cx.strokeStyle = 'rgba(255,255,255,.85)'; cx.fillStyle = '#14181d';
-      cx.strokeText(b.name, a[0] + 10, a[1] - 9); cx.fillText(b.name, a[0] + 10, a[1] - 9);
-    }
-  }
-}
+const drawBones = f => Core.paintBones(cx, S.doc, f.world, toScreen, { pick: S.sel?.type === 'bone' ? S.sel.name : null, near: hover, ink: ink() });
 // 컨트롤러의 자리와 손잡이. 값이 원래 값이면 가운데에 있고, 동작을 재생하면 값을 따라 움직인다. view: 화면에서의 거리로 바꾼 것
 function controlSpot(f, c) {
   const m = f.world[c.bone], at = toScreen(apply(m, c.x, c.y)), r = c.size * Math.hypot(m[0], m[1]) * S.view.z;
@@ -146,6 +133,7 @@ function drawMesh(f, c) {
   cx.beginPath();
   for (let i = 0; i < t.length; i += 3) { cx.moveTo(...P(t[i])); cx.lineTo(...P(t[i + 1])); cx.lineTo(...P(t[i + 2])); cx.closePath(); }
   cx.strokeStyle = 'rgba(20,24,29,.45)'; cx.lineWidth = .8; cx.stroke();
+  for (const [color, width] of c.att.lines ? [['rgba(255,255,255,.8)', 4], [ink(), 2]] : []) { cx.beginPath(); for (const [a, b] of c.att.lines) { cx.moveTo(...P(a)); cx.lineTo(...P(b)); } cx.strokeStyle = color; cx.lineWidth = width; cx.stroke(); }
   outline(xy, c.att);
   if (S.tool !== 'mesh' && !c.att.path) return;
   const w = S.tool === 'weight' && c.att.weights?.[S.brush.bone]; // 경로는 칠할 면이 없어서 점을 색으로 보여 준다
@@ -180,14 +168,7 @@ function fit() {
 }
 
 // ── 고르기 ──
-function pickBone(sp, f) {
-  let best = null, m = 8;
-  if (S.showBones) for (const b of S.doc.bones) {
-    const a = toScreen([f.world[b.name][4], f.world[b.name][5]]), t = toScreen(tipOf(f, b)), d = Geom.distSeg(...sp, ...a, ...t);
-    if (d < m) { m = d; best = b; }
-  }
-  return best;
-}
+const pickBone = (sp, f) => S.showBones ? Core.boneAt(S.doc, f.world, toScreen, sp) : null;
 const pickControl = (sp, f) => S.showBones && [...S.doc.controls].reverse().find(c => dist(controlSpot(f, c).knob, sp) < 12);
 // 셋업에서는 컨트롤러의 자리를, 애니메이션에서는 파라미터의 값을 끈다
 function dragControl(c, f, wp, sp) {
@@ -201,22 +182,12 @@ function dragControl(c, f, wp, sp) {
   }); } };
 }
 // 점이 들어 있는 삼각형과 그 안에서의 비율
-function locate(xy, tris, p) {
-  for (let i = 0; i < tris.length; i += 3) {
-    const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]], V = j => [xy[j * 2], xy[j * 2 + 1]], [A, B, C] = [V(a), V(b), V(c)];
-    const D = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
-    if (!D) continue;
-    const v = ((p[0] - A[0]) * (C[1] - A[1]) - (p[1] - A[1]) * (C[0] - A[0])) / D, w = ((B[0] - A[0]) * (p[1] - A[1]) - (B[1] - A[1]) * (p[0] - A[0])) / D;
-    if (v >= 0 && w >= 0 && v + w <= 1) return [[a, 1 - v - w], [b, v], [c, w]];
-  }
-  return null;
-}
 function pickSlot(wp, f) {
   const order = drawOrder(S.doc, f.pose), cut = new Set(); // cut: 이 자리에서는 클리핑에 가려진 슬롯
   let clip = null;
   for (const s of order) {
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att);
-    if (att?.clip) clip = { end: att.end, out: !locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris, wp) };
+    if (att?.clip) clip = { end: att.end, out: !Geom.locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris, wp) };
     else if (clip?.out) cut.add(s);
     if (clip?.end === s.name) clip = null;
   }
@@ -224,7 +195,7 @@ function pickSlot(wp, f) {
     if (cut.has(s)) continue;
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att), im = att && cache[att.image];
     if (!im || f.pose.slots[s.name].color[3] <= 0 || S.hide.has(s.name)) continue;
-    const hit = locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris || Bone2D.QUAD.tris, wp);
+    const hit = Geom.locate(worldVerts(S.doc, f.setup, f.world, s, att, f.pose), att.tris || Bone2D.QUAD.tris, wp);
     if (!hit) continue;
     const uv = att.uvs || Bone2D.QUAD.uvs, at = k => hit.reduce((n, [i, w]) => n + uv[i * 2 + k] * w, 0);
     const x = clamp(at(0) * im.w | 0, 0, im.w - 1), y = clamp(at(1) * im.h | 0, 0, im.h - 1);
@@ -291,7 +262,7 @@ function transformTool(wp, sp, e) {
   if (hit) select(hit);
   const g = grab(f);
   if (!g) return null;
-  const bound = tool !== 'scale' && g.bone && ['ik', 'transform', 'path'].flatMap(t => S.doc[t].map(k => [t, k])).find(([t, k]) => k.bones.includes(g.bone.name) && f.pose[t][k.name].mix.some(v => v > 0))?.[1];
+  const bound = tool !== 'scale' && g.bone && ['ik', 'transform', 'path'].flatMap(t => S.doc[t].map(k => [t, k])).find(([t, k]) => k.bones.includes(g.bone.name) && f.pose[t][k.name].mix.some(Boolean))?.[1];
   const iP = inv(g.parent), L0 = apply(iP, ...wp), o = apply(g.parent, g.start.x, g.start.y), sg = det(g.parent) < 0 ? -1 : 1;
   const ang = p => Math.atan2(p[1] - o[1], p[0] - o[0]) / RAD;
   let turn = 0, last = ang(wp), told = false;
@@ -408,27 +379,30 @@ function latticeTool(wp, sp, e) {
     },
   };
 }
-function addVertexAt(wp, sp) {
+// chain: Shift를 누르고 있으면 마지막에 고른 점에서 여기까지 선을 긋는다
+function addVertexAt(wp, sp, chain) {
   const f = now(), c = curAtt(f);
   if (S.mode !== 'setup' || !c?.att.uvs) return;
   const xy = vertsOf(f, c);
   if (nearestVertex(xy, sp) >= 0) return;
   if (c.att.path) return addPathPoint(f, c, xy, wp, sp);
-  const P = i => toScreen([xy[i * 2], xy[i * 2 + 1]]);
-  for (let i = 0; i < c.att.hull; i++) {
-    const j = (i + 1) % c.att.hull, a = P(i), b = P(j), L2 = dist(a, b) ** 2;
+  const P = i => toScreen([xy[i * 2], xy[i * 2 + 1]]), from = chain ? [...S.verts].at(-1) : undefined, done = v => {
+    S.verts = new Set([v]);
+    try { if (from !== undefined) E.linkVertices(c, [from >= v ? from + 1 : from, v]); } finally { commit(); }
+  };
+  for (const [i, j] of [...Array.from({ length: c.att.hull }, (_, i) => [i, (i + 1) % c.att.hull]), ...c.att.lines || []]) {
+    const a = P(i), b = P(j), L2 = dist(a, b) ** 2;
     if (L2 && Geom.distSeg(...sp, ...a, ...b) < 8) {
       const k = clamp(((sp[0] - a[0]) * (b[0] - a[0]) + (sp[1] - a[1]) * (b[1] - a[1])) / L2, .05, .95);
-      insertVertex(c, i + 1, [[i, 1 - k], [j, k]], true);
-      S.verts = new Set([i + 1]);
-      return commit();
+      const edge = i < c.att.hull && j === (i + 1) % c.att.hull, v = edge ? i + 1 : xy.length / 2;
+      insertVertex(c, v, [[i, 1 - k], [j, k]], edge);
+      return done(v);
     }
   }
-  const hit = locate(xy, c.att.tris, wp);
+  const hit = Geom.locate(xy, c.att.tris, wp);
   if (!hit) return;
-  insertVertex(c, c.att.uvs.length / 2, hit, false);
-  S.verts = new Set([c.geo.uvs.length / 2 - 1]);
-  commit();
+  insertVertex(c, xy.length / 2, hit, false);
+  done(xy.length / 2);
 }
 // 곡선 위면 그 사이에, 아니면 가까운 쪽 끝에 이어서 점을 넣는다
 function addPathPoint(f, c, xy, wp, sp) {
@@ -452,7 +426,7 @@ function weightTool(wp, sp, e) {
   if (!w[name]) { toast('속성에서 칠할 본을 골라 주세요'); return null; }
   const near = Geom.neighbors(c.geo.tris, c.geo.uvs.length / 2);
   const move = (q, sq, ev) => {
-    const xy = vertsOf(f, c), was = [...w[name]];
+    const xy = vertsOf(now(), c), was = [...w[name]]; // 재생 중이면 그림이 움직인다
     for (let i = 0; i < was.length; i++) {
       const k = 1 - dist(toScreen([xy[i * 2], xy[i * 2 + 1]]), sq) / S.brush.r;
       if (k <= 0) continue;
@@ -476,7 +450,7 @@ ov.addEventListener('pointerdown', guard(e => {
     const v = { ...S.view };
     drag = { free: true, move: (q, sq) => { S.view.x = v.x - (sq[0] - sp[0]) / v.z; S.view.y = v.y + (sq[1] - sp[1]) / v.z; } };
   } else {
-    stop();
+    if (S.tool !== 'weight') stop(); // 가중치는 움직임을 보면서 칠한다
     drag = TOOLS[S.tool](wp, sp, e);
     if (!drag) { if (S.tool === 'bone' || S.sel) refresh(); return; }
   }
@@ -507,7 +481,9 @@ ov.addEventListener('pointerup', endDrag);
 ov.addEventListener('pointercancel', endDrag);
 ov.addEventListener('pointerleave', () => { mouse = null; redraw(); });
 ov.addEventListener('contextmenu', e => e.preventDefault());
-ov.addEventListener('dblclick', e => { if (S.tool === 'mesh') addVertexAt(toWorld([e.offsetX, e.offsetY]), [e.offsetX, e.offsetY]); });
+ov.addEventListener('dblclick', guard(e => { if (S.tool === 'mesh') addVertexAt(toWorld([e.offsetX, e.offsetY]), [e.offsetX, e.offsetY], e.shiftKey); }));
+// 고른 점들을 고른 차례로 잇는다. 이미 이어져 있으면 선을 지운다
+function linkPicked() { const c = S.mode === 'setup' && curAtt(now()); if (c?.att.image && c.att.uvs && S.verts.size > 1) { const on = E.linkVertices(c, [...S.verts]); commit(); toast(on ? '선을 그었습니다' : '선을 지웠습니다'); } }
 ov.addEventListener('wheel', e => {
   e.preventDefault();
   const sp = [e.offsetX, e.offsetY], a = toWorld(sp);

@@ -46,13 +46,51 @@ function legalize(pts, T, fixed) {
   }
 }
 // 변 i-j 위에 점 m을 넣어 그 변을 가진 삼각형을 둘로 나눈다
+const cutLine = (geo, i, j, m) => { const k = geo.lines?.findIndex(l => l.includes(i) && l.includes(j)) ?? -1; if (k >= 0) geo.lines.splice(k, 1, [i, m], [m, j]); };
 function splitEdge(T, i, j, m) {
   for (let t = T.length - 1; t >= 0; t--) if (T[t].includes(i) && T[t].includes(j)) {
     const old = T[t];
     T[t] = old.map(v => v === j ? m : v); T.push(old.map(v => v === i ? m : v));
   }
 }
-function triangulate(pts, hull) {
+// a와 b를 잇는 변을 만든다. 가로막는 변을 뒤집고, 지나는 길에 점이 있으면 그 점에서 나눈다.
+// 만든 변들을 돌려준다. 외곽선이나 먼저 그은 선(fixed)에 막히면 빈 목록이다
+function force(pts, T, a, b, fixed) {
+  const area = (i, j, k) => turn(pts[i], pts[j], pts[k]), far = Math.hypot(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1]);
+  const on = pts.findIndex((p, i) => i !== a && i !== b && Math.hypot(p[0] - pts[a][0], p[1] - pts[a][1]) < far && Math.hypot(p[0] - pts[b][0], p[1] - pts[b][1]) < far && distSeg(...p, ...pts[a], ...pts[b]) < .01);
+  if (on >= 0) return [...force(pts, T, a, on, fixed), ...force(pts, T, on, b, fixed)];
+  const share = (i, j) => T.flatMap((t, k) => t.includes(i) && t.includes(j) ? [[k, t.find(v => v !== i && v !== j)]] : []);
+  const cuts = ([i, j]) => area(a, b, i) * area(a, b, j) < 0 && area(i, j, a) * area(i, j, b) < 0;
+  const wait = [...new Map(T.flatMap(t => t.map((v, e) => [v, t[(e + 1) % 3]].sort((p, q) => p - q))).map(e => [e.join(), e])).values()].filter(cuts);
+  if (wait.some(e => fixed(...e))) return [];
+  for (let left = 50 * (wait.length + 1); wait.length && left--;) {
+    const [i, j] = wait.shift(), [[s, c], [t, d]] = share(i, j);
+    if (area(i, j, c) * area(i, j, d) < 0 && area(c, d, i) * area(c, d, j) < 0) { // 볼록한 네모일 때만 뒤집을 수 있다. 아니면 다른 변부터
+      T[s] = area(c, d, i) > 0 ? [c, d, i] : [d, c, i]; T[t] = area(c, d, j) > 0 ? [c, d, j] : [d, c, j];
+      if (cuts([c, d])) wait.push([c, d]);
+    } else wait.push([i, j]);
+  }
+  return share(a, b).length ? [[a, b]] : [];
+}
+// 선이 변으로 들어가 있는가. 중간의 점을 지나가도 된다
+function joined(pts, tris, a, b) {
+  const n = pts.length, T = new Set(), key = (i, j) => Math.min(i, j) * n + Math.max(i, j), go = (i, j) => T.has(key(i, j)) || pts.some((p, k) => k !== i && k !== j && distSeg(...p, ...pts[i], ...pts[j]) < .01 && T.has(key(i, k)) && Math.hypot(p[0] - pts[j][0], p[1] - pts[j][1]) < Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) && go(k, j));
+  for (let t = 0; t < tris.length; t += 3) for (let e = 0; e < 3; e++) T.add(key(tris[t + e], tris[t + (e + 1) % 3]));
+  return go(a, b);
+}
+// 점 p가 든 삼각형의 세 점과 그 비율 [[번호, 비율] x3]
+function locate(xy, tris, p) {
+  for (let i = 0; i < tris.length; i += 3) {
+    const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]], V = j => [xy[j * 2], xy[j * 2 + 1]], [A, B, C] = [V(a), V(b), V(c)];
+    const D = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+    if (!D) continue;
+    const v = ((p[0] - A[0]) * (C[1] - A[1]) - (p[1] - A[1]) * (C[0] - A[0])) / D, w = ((B[0] - A[0]) * (p[1] - A[1]) - (B[1] - A[1]) * (p[0] - A[0])) / D;
+    if (v >= -1e-6 && w >= -1e-6 && v + w <= 1 + 1e-6) return [[a, 1 - v - w], [b, v], [c, w]];
+  }
+  return null;
+}
+// lines: 메시 안쪽에 그은 선 [[번호, 번호], ...]. 변으로 남는다
+function triangulate(pts, hull, lines = []) {
   const n = pts.length, area = (a, b, c) => turn(pts[a], pts[b], pts[c]);
   const isHull = (a, b) => a < hull && b < hull && (Math.abs(a - b) === 1 || Math.abs(a - b) === hull - 1);
 
@@ -83,6 +121,11 @@ function triangulate(pts, hull) {
     if (p >= due) { legalize(pts, T, isHull); due = p * 1.1 + 1; } // 점마다 다듬으면 큰 메시에서 몇 분이 걸린다
   }
   legalize(pts, T, isHull);
+  if (lines.length) {
+    const kept = new Set(), key = (a, b) => Math.min(a, b) * n + Math.max(a, b), fixed = (a, b) => isHull(a, b) || kept.has(key(a, b));
+    for (const l of lines) for (const e of force(pts, T, ...l, fixed)) kept.add(key(...e));
+    legalize(pts, T, fixed);
+  }
   return T.filter(([a, b, c]) => area(a, b, c) > EPS).flat();
 }
 
@@ -247,7 +290,8 @@ function bind(geo, { w, h }, place, bones, also = [], cap = 800) {
   const settle = () => {
     const on = new Set(ring), order = [...ring, ...Array.from({ length: geo.uvs.length / 2 }, (_, i) => i).filter(i => !on.has(i))];
     for (const a of all) a.splice(0, a.length, ...order.flatMap(i => [a[i * 2], a[i * 2 + 1]]));
-    geo.hull = ring.length; geo.tris = triangulate(points(), geo.hull);
+    if (geo.lines) geo.lines = geo.lines.map(l => l.map(i => order.indexOf(i)));
+    geo.hull = ring.length; geo.tris = triangulate(points(), geo.hull, geo.lines);
     T = triples(geo.tris); ring = ring.map((_, i) => i); whole = true;
   };
   for (let round = 0; round < 60 && geo.uvs.length < 2 * cap; round++) {
@@ -266,11 +310,11 @@ function bind(geo, { w, h }, place, bones, also = [], cap = 800) {
     for (const { i, j, tris } of bent) {
       const m = geo.uvs.length / 2;
       for (const a of all) a.push(...mid(a, i, j));
-      splitEdge(T, i, j, m);
+      splitEdge(T, i, j, m); cutLine(geo, i, j, m);
       if (tris.length === 1) { const a = ring.indexOf(i), b = ring.indexOf(j); ring.splice(Math.abs(a - b) === 1 ? Math.max(a, b) : ring.length, 0, m); }
     }
     whole = false;
-    legalize(points(), T, () => false); // 외곽선 변은 삼각형이 하나뿐이라 뒤집히지 않는다
+    legalize(points(), T, (i, j) => !!geo.lines?.some(l => l.includes(i) && l.includes(j))); // 외곽선 변은 삼각형이 하나뿐이라 뒤집히지 않는다
   }
   if (!whole) settle();
   const W = Array.from({ length: geo.uvs.length / 2 }, (_, i) => weigh(...uv(i)));
@@ -307,5 +351,5 @@ function pack(items, max = 4096, pad = 4) {
   return { pages, pos };
 }
 
-return { distSeg, inPoly, triangulate, traceOutline, outlineMesh, gridMesh, setWeight, normalize, neighbors, bind, pack };
+return { distSeg, inPoly, triangulate, joined, locate, cutLine, traceOutline, outlineMesh, gridMesh, setWeight, normalize, neighbors, bind, pack };
 });

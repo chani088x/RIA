@@ -26,6 +26,7 @@
   #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; color: #2b3138; text-align: center; cursor: default; }
   #empty p { margin: 0; max-width: 32em; } #empty p:first-child { font-size: 20px; font-weight: 600; }
   #empty button { color: var(--ink); height: 36px; padding: 0 16px; }
+  #ov { pointer-events: none; }
   #toast { position: absolute; left: 50%; bottom: 16px; translate: -50% 0; max-width: 90%; background: var(--desk); border: 1px solid var(--line); padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .15s; pointer-events: none; }
   #toast.on { opacity: 1; }
 
@@ -55,7 +56,7 @@
 </style>
 
 <main id="stage">
-  <canvas id="c" aria-label="캐릭터 화면"></canvas>
+  <canvas id="c" aria-label="캐릭터 화면"></canvas><canvas id="ov" aria-hidden="true"></canvas>
   <div id="empty"><p>움직여 볼 캐릭터를 여기에 놓으세요</p><p>에디터에서 저장한 .bones.json 파일입니다</p><button id="first">파일 열기</button></div>
   <div id="toast" role="status"></div>
 </main>
@@ -74,8 +75,9 @@
       <label class="row" id="follow-row"><input id="follow" type="checkbox" checked>마우스 따라보기</label><div id="values"></div></div>
     <div id="skins" hidden><h2>스킨</h2><select id="skin" aria-label="스킨"></select></div>
     <h2>화면</h2>
+    <label class="row"><input id="bones" type="checkbox" checked>본 보기</label>
     <div class="row"><label class="row"><input id="bg" type="color" value="#ccd1d7">배경색</label><button id="fit">화면에 맞추기</button></div>
-    <p class="note">끌면 캐릭터가 옮겨지고 휠로 확대합니다. 손가락으로는 하나로 시선을, 둘로 자리와 크기를 바꿉니다. 스페이스는 멈춤, H는 이 패널 숨기기입니다.</p>
+    <p class="note">끌면 캐릭터가 옮겨지고 휠로 확대합니다. 손가락으로는 하나로 시선을, 둘로 자리와 크기를 바꿉니다. 본에 마우스를 대면 이름이 나옵니다. 스페이스는 멈춤, B는 본 보기, H는 이 패널 숨기기입니다.</p>
   </div>
 </aside>
 <input id="file" type="file" accept=".json" hidden>
@@ -86,7 +88,7 @@
    트랙 순서: 동작 하나 → 겹친 동작들 → 고개(HEAD) → 직접 잡은 값들. 뒤의 것이 앞의 것을 덮는다.
    파라미터가 있는 파일은 고개와 값을 player.set으로 정한다. 파라미터가 생기기 전에 만든 파일은 자세 애니메이션을 트랙에 얹어 흉내 낸다. */
 'use strict';
-const B = Bone2D, $ = s => document.querySelector(s), stage = $('#stage'), canvas = $('#c');
+const B = Bone2D, $ = s => document.querySelector(s), stage = $('#stage'), canvas = $('#c'), ov = $('#ov'), cx = ov.getContext('2d');
 const LABEL = { 각도X: '고개 좌우', 각도Y: '고개 위아래', 시선X: '눈 좌우', 시선Y: '눈 위아래', 눈감기: '눈 감기', 입벌리기: '입 벌리기', 눈모양: '눈 감기', 입모양: '입 벌리기' }, ANGLES = ['각도X', '각도Y'];
 const axis = n => /(^| )(각도|시선)[XY]$/.test(n), param = n => doc.params.find(p => p.name === n); // 합친 파일에서는 이름 앞에 캐릭터가 붙는다(미쿠 각도X)
 const LIMIT = .85; // 마우스를 따라갈 때 고개를 끝까지 돌리지는 않는다
@@ -249,6 +251,7 @@ addEventListener('keydown', e => {
   if (!doc || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'KeyH') document.body.classList.toggle('bare');
   else if (e.code === 'KeyF') fit();
+  else if (e.code === 'KeyB') $('#bones').click();
   else if (e.target.matches('button, input, select')) return;
   else if (e.code === 'Space') { e.preventDefault(); playing = !playing; }
   else if (['ArrowLeft', 'ArrowRight'].includes(e.code) && main) seek(Math.max(0, player.time + (e.code === 'ArrowLeft' ? -1 : 1) / Core.FPS));
@@ -262,7 +265,7 @@ function tick(now) {
   if (!doc) return;
   const dpr = devicePixelRatio || 1, w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr);
   if (!w || !h) return;
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  for (const c of [canvas, ov]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   turnHead(dt);
   for (const e of player.tracks.slice(0, loops.length + 1)) if (e) e.speed = playing ? 1 : 0; // 멈춰도 흔들림은 살아 있어야 고개를 돌릴 때 머리카락이 따라온다
   player.update(dt * (playing ? +$('#speed').value : 1));
@@ -270,6 +273,8 @@ function tick(now) {
   const bg = $('#bg').value;
   renderer.begin(B.camera(canvas, view.x, view.y, view.z * dpr), [1, 3, 5].map(i => parseInt(bg.slice(i, i + 2), 16) / 255).concat(1));
   renderer.drawPlayer(player);
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, stage.clientWidth, stage.clientHeight);
+  if ($('#bones').checked) Core.paintBones(cx, doc, player.world, toScreen, { near: pointer && Core.boneAt(doc, player.world, toScreen, [pointer.x, pointer.y])?.name });
   const dur = player.entry?.dur || 0, bar = $('#seek'); bar.max = dur || 1; bar.value = player.time;
   $('#time').textContent = `${player.time.toFixed(2)} / ${dur.toFixed(2)}초`; $('#play').textContent = playing ? '멈춤' : '재생';
 }

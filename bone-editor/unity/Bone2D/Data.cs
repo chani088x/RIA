@@ -42,7 +42,8 @@ namespace Bone2D
         public string name;
         public int[] bones;
         public int target, slot;
-        public double bend, inertia, strength, damping, gravity, wind;
+        public bool local;        // 본 따라가기: 타깃에 붙지 않고, 타깃이 스스로 움직인 만큼만 더한다
+        public double bend, inertia, strength, damping, gravity, wind, drag, hang, gust, limit;
         public double[][] values; // Data.Channels 순서
         public double min, max;   // 파라미터의 범위
         public Anim shape;        // 파라미터가 값으로 고르는 모양. min이 0초, max가 끝
@@ -140,7 +141,8 @@ namespace Bone2D
                 name = Str(o, "name"),
                 bones = List(o, "bones").Select(n => boneIndex[(string)n]).ToArray(),
                 target = Str(o, "target") is string t ? boneIndex[t] : -1, slot = Str(o, "slot") is string s ? slotIndex[s] : -1,
-                bend = Num(o, "bend"), inertia = Num(o, "inertia"), strength = Num(o, "strength"), damping = Num(o, "damping"), gravity = Num(o, "gravity"), wind = Num(o, "wind"), min = Num(o, "min"), max = Num(o, "max"),
+                local = o.TryGetValue("local", out var own) && own is true,
+                bend = Num(o, "bend"), inertia = Num(o, "inertia"), strength = Num(o, "strength"), damping = Num(o, "damping"), gravity = Num(o, "gravity"), wind = Num(o, "wind"), drag = Num(o, "drag"), hang = Num(o, "hang"), gust = Num(o, "gust"), limit = Num(o, "limit"), min = Num(o, "min"), max = Num(o, "max"),
                 values = Channels[g].Select(p => Nums(o[p])).ToArray(),
             }).ToArray();
 

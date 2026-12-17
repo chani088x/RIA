@@ -286,12 +286,14 @@ function edit(D) {
   }
   function createFollow(name, target) {
     if (descendants(name).has(target)) fail(`'${target}'은(는) '${name}' 아래에 있어서 따라갈 수 없습니다`);
-    return addCon('transform', `${name} 따라가기`, { bones: [name], target, mix: [1, 1, 1] });
+    return addCon('transform', `${name} 따라가기`, { bones: [name], target, mix: [1, 1, 1], local: false });
   }
   function createPhysics(name) {
     const bones = [...descendants(name)].filter(n => bone(n).len > 0 && !D().physics.some(k => k.bones.includes(n)));
     if (!bones.length) fail('흔들 수 있는 본이 없습니다. 길이가 있고 아직 흔들림이 없는 본이어야 합니다');
-    return addCon('physics', `${name} 흔들림`, { bones, inertia: .3, strength: 120, damping: .25, gravity: 0, wind: 0, mix: [1] });
+    const k = addCon('physics', `${name} 흔들림`, { bones, inertia: .3, strength: 120, damping: .25, gravity: 0, wind: 0, drag: 0, hang: .2, gust: 0, limit: 0, mix: [1] }), at = k => D().bones.findIndex(b => k.bones.includes(b.name));
+    D().physics.sort((a, b) => at(a) - at(b)); // 위의 본부터 흔든다: 끝부터 만들어도 아래 마디가 위 마디를 따라 흔들린다
+    return k;
   }
   // 본에서 시작해 이어진 본들의 관절을 지나는 경로를 만든다. 그래서 만든 직후에는 자세가 바뀌지 않는다.
   function createPath(name) {
@@ -582,7 +584,7 @@ function edit(D) {
   function setMesh(c, mesh) {
     const lost = [...deformKeys(c.slot.name, c.name)].length, bones = c.geo.weights && Object.keys(c.geo.weights);
     for (const a of anims()) if (a.deform?.[c.slot.name]) delete a.deform[c.slot.name][c.name];
-    for (const k of ['uvs', 'tris', 'hull', 'weights']) delete c.geo[k];
+    for (const k of ['uvs', 'tris', 'hull', 'lines', 'weights']) delete c.geo[k];
     if (mesh) Object.assign(c.geo, mesh);
     if (mesh && bones) bind({ ...c, att: { ...c.att, uvs: c.geo.uvs } }, bones);
     return { lost, bound: bones ? !!mesh : null };
@@ -595,7 +597,8 @@ function edit(D) {
     if (geo.path) return;
     const im = sizeOf(D(), geo), pts = [];
     for (let i = 0; i < geo.uvs.length; i += 2) pts.push([geo.uvs[i] * im.w, geo.uvs[i + 1] * im.h]);
-    geo.tris = Geom.triangulate(pts, geo.hull);
+    geo.tris = Geom.triangulate(pts, geo.hull, geo.lines);
+    return pts;
   }
   // 기존 정점들의 비율 mix([[번호, 비율], ...])로 새 정점을 at 자리에 끼운다. 변형 키와 가중치도 같이 늘린다.
   function insertVertex(c, at, mix, onHull) {
@@ -605,7 +608,34 @@ function edit(D) {
     for (const b in g.weights) g.weights[b].splice(at, 0, mix.reduce((s, [i, w]) => s + g.weights[b][i] * w, 0));
     g.uvs.splice(at * 2, 0, ...pair(g.uvs));
     if (onHull) g.hull++;
+    if (g.lines) g.lines = g.lines.map(l => l.map(i => i >= at ? i + 1 : i));
+    if (mix.length === 2) Geom.cutLine(g, ...mix.map(([i]) => i >= at ? i + 1 : i), at); // 그은 선 위에 찍은 점
     retriangulate(g);
+  }
+  // 점들을 차례로 선으로 잇는다. 메시를 다시 나눠도 이 선은 변으로 남는다. 이미 다 이어져 있으면 지우고 false를 돌려준다
+  function linkVertices(c, ids) {
+    const g = c.geo, old = g.lines || [], same = (p, q) => p.includes(q[0]) && p.includes(q[1]), pairs = ids.slice(1).map((b, i) => [ids[i], b]), rest = old.filter(l => !pairs.some(p => same(p, l)));
+    const put = lines => { if (lines.length) g.lines = lines; else delete g.lines; return retriangulate(g); };
+    if (pairs.every(p => old.some(l => same(p, l)))) { put(rest); return false; }
+    const pts = put([...rest, ...pairs]);
+    if (!g.lines.every(l => Geom.joined(pts, g.tris, ...l))) { put(old); fail('그림의 가장자리나 먼저 그은 선에 막혀 이을 수 없습니다. 만나는 자리에 점을 찍고 나눠서 이어 주세요'); }
+    return true;
+  }
+  // 그림 위의 점들(월드 좌표)을 지나는 선을 메시 안쪽에 긋는다. 선을 따라 gap마다 정점을 넣고, 가까이 있던 정점은 그대로 쓴다
+  function drawLine(c, points, gap) {
+    if (!c.att.uvs || !c.att.image) fail(`'${c.slot.name}'은(는) 메시가 아닙니다. 메시로 먼저 바꿔 주세요`);
+    const { w, h } = sizeOf(D(), c.att), to = inv(mul(setupWorld(D())[c.slot.bone], mat(c.att))), px = points.map(p => { const [x, y] = apply(to, ...p); return [x + w / 2, h / 2 - y]; });
+    const path = px.flatMap((b, i) => { if (!i) return [b]; const a = px[i - 1], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / gap)); return Array.from({ length: n }, (_, k) => [0, 1].map(q => a[q] + (b[q] - a[q]) * (k + 1) / n)); });
+    const ids = path.map(p => {
+      const xy = c.geo.uvs.map((v, i) => v * (i & 1 ? h : w)), n = xy.length / 2, d = i => Math.hypot(xy[i * 2] - p[0], xy[i * 2 + 1] - p[1]);
+      const near = Array.from({ length: n }, (_, i) => i).reduce((a, b) => d(b) < d(a) ? b : a);
+      if (d(near) < gap / 4) return near;
+      const hit = Geom.locate(xy, c.geo.tris, p) || fail(`선이 '${c.slot.name}' 그림 밖으로 나갑니다`);
+      insertVertex(c, n, hit, false); return n;
+    }).filter((v, i, a) => v !== a[i - 1]);
+    if (ids.length < 2) fail('선이 너무 짧습니다');
+    for (let i = 1; i < ids.length; i++) if (!(c.geo.lines || []).some(l => l.includes(ids[i - 1]) && l.includes(ids[i]))) linkVertices(c, [ids[i - 1], ids[i]]);
+    return ids.length;
   }
   function deleteVertices(c, ids) {
     const g = c.geo, hullLeft = g.hull - ids.filter(i => i < g.hull).length;
@@ -617,6 +647,7 @@ function edit(D) {
       g.uvs.splice(i * 2, 2);
     }
     g.hull = hullLeft;
+    if (g.lines) { g.lines = g.lines.filter(l => !l.some(i => ids.includes(i))).map(l => l.map(i => i - ids.filter(k => k < i).length)); if (!g.lines.length) delete g.lines; }
     retriangulate(g);
   }
   // 본들에 자동으로 연결한다. 매끄럽게 휘도록 관절 주변에 더 넣은 정점 수를 돌려준다.
@@ -736,7 +767,7 @@ function edit(D) {
   }
 
   return { bone, slot, con, namesOf, eachAtt, addBone, descendants, unbind, remove, rename, conOk, reparent, carry, place, alone, aim, duplicateMirror, mirrorPose, createIk, addCon, createFollow, createPhysics, createPath,
-    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, createParam, setRange, isShape, createCorner, createLattice, flatIn, setLattice, createControl, setControl, putKey };
+    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, linkVertices, drawLine, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, createParam, setRange, isShape, createCorner, createLattice, flatIn, setLattice, createControl, setControl, putKey };
 }
 // 본 값 → 키 값
 const BONE_KEYS = {
@@ -784,7 +815,7 @@ function plan(doc, file, scale = 1) {
   const { pages, pos } = Geom.pack(items.map(({ name, w, h }) => ({ name, w: Math.ceil(w * scale), h: Math.ceil(h * scale) })));
   const out = { ...doc, images: Object.fromEntries(items.map(({ name, w, h }) => [name, { w, h, page: pos[name].page, x: pos[name].x / scale, y: pos[name].y / scale }])),
     bones: doc.bones.map(({ folder, ...b }) => b), pages: pages.map((p, i) => ({ file: `${file}${i ? `-${i + 1}` : ''}.png`, w: p.w / scale, h: p.h / scale })) };
-  return { json: JSON.stringify(out, round5), pages: pages.map((p, i) => ({ ...p, file: out.pages[i].file, put: items.filter(it => pos[it.name].page === i).map(it => ({ name: it.name, x: pos[it.name].x, y: pos[it.name].y, w: it.w * scale, h: it.h * scale })) })) };
+  return { json: JSON.stringify(out, (k, v) => k === 'lines' && Array.isArray(v) ? undefined : round5(k, v)), pages: pages.map((p, i) => ({ ...p, file: out.pages[i].file, put: items.filter(it => pos[it.name].page === i).map(it => ({ name: it.name, x: pos[it.name].x, y: pos[it.name].y, w: it.w * scale, h: it.h * scale })) })) };
 }
 
 // ── 영상으로 내보내기 ──
@@ -825,5 +856,45 @@ function frameBox(doc, opt = {}) {
   return back.some(k => area(k.b) < k.size * 1.01) ? set : all;
 }
 
-return { FPS, CONS, CURVES, BLENDS, BONE_KEYS, exact, blank, round5, uniq, orderKeys, settle, flips, edit, autoGap, leastGap, write, read, check, plan, film, bounds, frameBox, maskOf, outside, meshNote };
+// 본을 알아보는 색 {이름: [r, g, b]}. 끝에 이어 붙은 마디는 같은 색이고, 갈라져 나온 팔다리와 가닥은 저마다 다른 색이다
+function boneColors(doc) {
+  const hue = {}, out = {}, born = {}, next = new Set(), byName = new Map(doc.bones.map(b => [b.name, b]));
+  for (const b of doc.bones) { // 부모가 늘 앞에 있다
+    const p = byName.get(b.parent);
+    if (p && !next.has(p.name) && Math.hypot(b.x - p.len, b.y) < .5 + p.len * .02) { next.add(p.name); hue[b.name] = hue[p.name]; out[b.name] = out[p.name]; continue; }
+    const k = born[b.parent] = (born[b.parent] || 0) + 1, h = hue[b.name] = ((p ? hue[p.name] : 70) + 137.5 * k) % 360, l = k % 2 ? .5 : .68, a = .85 * Math.min(l, 1 - l); // 137.5도씩 돌리면 형제끼리 색이 겹치지 않는다
+    out[b.name] = [0, 8, 4].map(n => { const t = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(t - 3, 9 - t, 1)))); });
+  }
+  return out;
+}
+const ends = (b, world, spot) => [spot(world[b.name].slice(4)), spot(apply(world[b.name], b.len, 0))];
+// 캔버스(cx)에 본을 그린다. spot: 월드 점 → 화면 점, pick: 고른 본, near: 마우스 밑의 본(둘은 맨 위에 이름과 함께), ink: 고른 본의 색
+function paintBones(cx, doc, world, spot, { pick, near, ink = '#1c5fcc' } = {}) {
+  const color = boneColors(doc), targets = new Set([...doc.ik, ...doc.transform].map(k => k.target)), lit = b => b.name === pick || b.name === near;
+  for (const b of [...doc.bones.filter(b => !lit(b)), ...doc.bones.filter(lit)]) {
+    const [a, t] = ends(b, world, spot), L = Math.hypot(t[0] - a[0], t[1] - a[1]), on = b.name === pick, aim = targets.has(b.name);
+    cx.beginPath();
+    if (L > 4) {
+      const u = [(t[0] - a[0]) / L, (t[1] - a[1]) / L], w = Math.min(7, 3 + L * .05), m = Math.min(L * .2, 14), p = [a[0] + u[0] * m, a[1] + u[1] * m];
+      cx.moveTo(...a); cx.lineTo(p[0] - u[1] * w, p[1] + u[0] * w); cx.lineTo(...t); cx.lineTo(p[0] + u[1] * w, p[1] - u[0] * w); cx.closePath();
+    }
+    cx.moveTo(a[0] + (aim ? 8 : 3.5), a[1]); cx.arc(...a, aim ? 8 : 3.5, 0, 7);
+    if (aim) { cx.moveTo(a[0] - 12, a[1]); cx.lineTo(a[0] + 12, a[1]); cx.moveTo(a[0], a[1] - 12); cx.lineTo(a[0], a[1] + 12); }
+    if (lit(b)) { cx.lineWidth = 5; cx.strokeStyle = '#fff'; cx.stroke(); }
+    cx.fillStyle = on ? ink : `rgba(${color[b.name]},.8)`; cx.fill();
+    cx.lineWidth = lit(b) ? 2 : 1.2; cx.strokeStyle = lit(b) ? ink : 'rgba(20,24,29,.85)'; cx.stroke();
+    if (lit(b)) {
+      cx.font = '12px "Malgun Gothic", sans-serif'; cx.lineWidth = 3; cx.strokeStyle = 'rgba(255,255,255,.85)'; cx.fillStyle = '#14181d';
+      cx.strokeText(b.name, a[0] + 10, a[1] - 9); cx.fillText(b.name, a[0] + 10, a[1] - 9);
+    }
+  }
+}
+// 화면의 점 at에서 가장 가까운 본(8픽셀 안)
+function boneAt(doc, world, spot, at) {
+  let best = null, m = 8;
+  for (const b of doc.bones) { const [a, t] = ends(b, world, spot), d = Geom.distSeg(...at, ...a, ...t); if (d < m) { m = d; best = b; } }
+  return best;
+}
+
+return { FPS, CONS, CURVES, BLENDS, BONE_KEYS, exact, blank, round5, uniq, orderKeys, settle, flips, edit, autoGap, leastGap, write, read, check, plan, film, bounds, frameBox, boneColors, paintBones, boneAt, maskOf, outside, meshNote };
 });

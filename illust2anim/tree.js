@@ -2,6 +2,7 @@
 // 자동으로 쓴 설계도는 초벌이다. 에이전트가 그림을 보고 틀린 줄만 고치면 그대로 다시 만든다.
 //   "꼬리": { "붙은곳": "몸", "본": [[420, 610], [300, 560], [180, 350]], "움직임": "휨", "세기": 1.5 }
 //   붙은곳: 다른 부위나 본의 이름(null이면 아무 데도 안 붙음). 본: 그림의 픽셀 자리, 첫 점이 축이다. 본과 세기는 빼도 된다
+//   손과 손가락: 나눈 그림마다 '관절'로 적고 앞 마디에 붙인다(왼손 → 왼검지1 → 왼검지2). 짚은 팔에 붙인 손도 '관절'이라고 적으면 손목에서 따로 돈다
 //   짚은곳: 팔에만. 본의 끝(손목)을 그 부위나 본에 붙여 둔다(허리에 짚은 손은 '골반', 볼에 댄 손은 '얼굴'). 레이어를 나누기 전에 이것만 적어 두어도 나머지 칸은 채워진다
 'use strict';
 const { touch, pin } = require('./touch.js');
@@ -94,8 +95,9 @@ function grow(p, list, [W, H], lines, B, { scene, L = 4, drape, scale } = {}) {
     if (!['가만히', '고정'].includes(k) && !(pts.length > 1 && pts.flat().every(Number.isFinite))) fail(`${name}의 본은 [[x, y], [x, y]]처럼 점이 둘 이상이어야 합니다`);
     if (a && (a[0] < q.l - .1 * W || a[0] > q.r + .1 * W || a[1] < q.b - .1 * H || a[1] > q.t + .1 * H)) fail(`${name}의 본이 그림에서 너무 멉니다(그림은 ${[q.l + W / 2, H - q.t, q.r + W / 2, H - q.b].map(Math.round).join(', ')})`);
     if (held && (k !== '관절' || /손[\s\d]*$/.test(name))) fail(`${name}의 짚은곳은 움직임이 '관절'인 팔에만 적습니다. 손을 따로 나눈 그림이면 손이 아니라 팔에 적고, 손은 '고정'으로 둡니다`);
-    const stay = to => { p.edit([{ op: 'slotBone', slots: name, bone: to }]); bones[name] = []; }, on = a && holder(e.붙은곳, k === '딛기' ? b : a), base = `${name} 본`;
-    if (k === '가만히') return stay('root'); if (['고정', '관절'].includes(k) && lines[e.붙은곳]?.짚은곳 !== undefined && /손[\s\d]*$/.test(name)) return stay(`${e.붙은곳} 본-target`); // 짚은 손은 팔이 아니라 짚은 자리를 따라간다
+    const wrist = /손[\s\d]*$/.test(name) && lines[e.붙은곳]?.짚은곳 !== undefined && `${e.붙은곳} 본-target`; // 짚은 손은 팔이 아니라 짚은 자리를 따라간다
+    const stay = to => { p.edit([{ op: 'slotBone', slots: name, bone: to }]); bones[name] = []; }, on = a && (wrist || holder(e.붙은곳, k === '딛기' ? b : a)), base = `${name} 본`;
+    if (k === '가만히') return stay('root'); if (k === '고정' && wrist) return stay(wrist);
     if (k === '고정') { // 휘는 그림 위에 넓게 얹힌 것(무늬, 윤기)은 밑그림과 똑같이 휜다. 작은 것(단추, 핀)은 휘지 않고 자리만 따라간다
       const s = e.붙은곳 && slot(e.붙은곳), g = s && p.doc.skins.default[s.name]?.[s.att], under = part(e.붙은곳); stay(holder(e.붙은곳, [q.cx, q.cy])); if (!g?.weights || !g.tris || q.w * q.h < .15 * under.w * under.h) return;
       p.edit([{ op: 'mesh', slots: name, gap: r1(Math.max(q.w, q.h) / 16) }]); const w = B.setupWorld(p.doc), base = B.worldVerts(p.doc, w, w, s, g), me = slot(name), a = p.doc.skins.default[name][me.att], v = B.worldVerts(p.doc, w, w, me, a), W = Object.fromEntries(Object.keys(g.weights).map(n => [n, Array(v.length / 2).fill(0)]));
@@ -116,7 +118,7 @@ function grow(p, list, [W, H], lines, B, { scene, L = 4, drape, scale } = {}) {
     const ops = [{ op: 'bone', name: base, parent: k === '딛기' ? 'root' : on, from: a, to: pts.at(-1) }, { op: 'slotBone', slots: name, bone: base }];
     if (k === '딛기') ops.push({ op: 'ik', bone: base, count: 1 }, { op: 'reparent', name: `${base}-target`, parent: on }); // 위 끝을 붙은 곳에 단 목표가 끌고 다닌다: 발은 제자리, 그림은 휘지 않는다
     if (held) ops.push({ op: 'ik', bone: base, count: /팔(?!걸이|찌)|앞다리/.test(e.붙은곳) && bones[e.붙은곳]?.length === 1 ? 2 : 1 }, { op: 'reparent', name: `${base}-target`, parent: holder(e.짚은곳, pts.at(-1)) }); // 손은 짚은 자리에, 어깨는 몸에 붙어 있다. 위팔과 아래팔을 나눈 그림은 팔꿈치가 굽는다
-    if (k === '매달림') ops.push({ op: 'physics', bone: base, inertia: .6, strength: 60, damping: .15 });
+    if (k === '매달림') ops.push({ op: 'physics', bone: base, inertia: .6, strength: 60, damping: .09, hang: Math.round(1.2e5 / len) / 1e3, limit: 30 }); // 기울여도 아래로 늘어지고, 지나쳤다가 돌아온다
     p.edit(ops); bones[name] = [base]; const m = B.setupWorld(p.doc)[p.doc.bones.find(v => v.name === base).parent] || [1, 0, 0, 1], det = m[0] * m[3] - m[1] * m[2], local = (x, y) => [r2((x * m[3] - y * m[2]) / det), r2((y * m[0] - x * m[1]) / det)]; // 화면에서의 이동을 부모 본의 좌표로
     const drift = (dx, dy, turns) => { const x = ripple(dx, late + .25, turns); return keys(base, 'translate', ripple(dy, late, turns).map(([t, y], i) => [t, ...local(x[i][1], y)])); };
     if (k === '숨') idle.push(drift(0, .007 * S * power), keys(base, 'rotate', ripple(.8 * power, late + .12)));
@@ -130,4 +132,20 @@ function grow(p, list, [W, H], lines, B, { scene, L = 4, drape, scale } = {}) {
   return bones;
 }
 
-module.exports = { draft, grow, guess, KINDS, FACE };
+// 그림이 없는 관절(등뼈의 마디, 쇄골): 설계도의 '관절'. 이미 있는 본의 이름이면 그 본을 옮긴다. 돌려주는 값: { 이름: [시작, 끝] }
+function joints(p, list = {}, un) {
+  const fail = m => { throw new Error(`설계도: 관절의 ${m}`); }, has = n => p.doc.bones.some(b => b.name === n), made = {}, art = new Map();
+  for (const [name, { 붙은곳, 본, 자식 = [], 그림 = [] }] of Object.entries(list)) {
+    if (본 ? !(Array.isArray(본) && 본.length === 2 && 본.every(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite))) : !has(name)) fail(`${name}에 본을 [[x, y], [x, y]]로 적습니다`);
+    if (!has(name) && !has(붙은곳)) fail(`${name}의 붙은곳 '${붙은곳}'(이)라는 본이 없습니다`);
+    for (const n of 자식) if (!has(n)) fail(`${name}의 자식 '${n}'(이)라는 본이 없습니다`);
+    for (const n of 그림) { if (!p.doc.slots.some(s => s.name === n)) fail(`${name}의 그림 '${n}'이(가) 없습니다`); art.set(n, [...(art.get(n) || []), name]); }
+    const [from, to] = (본 || []).map(un); if (본) { p.edit([has(name) ? { op: 'moveBone', name, from, to } : { op: 'bone', name, parent: 붙은곳, from, to }]); made[name] = [from, to]; }
+    if (has(name) && 붙은곳 && p.doc.bones.find(b => b.name === name).parent !== 붙은곳) p.edit([{ op: 'reparent', name, parent: 붙은곳 }]);
+    if (자식.length) p.edit(자식.map(n => ({ op: 'reparent', name: n, parent: name })));
+  }
+  for (const [n, more] of art) { const s = p.doc.slots.find(s => s.name === n), g = p.doc.skins.default[n][s.att], im = p.doc.images[g.image || s.att]; p.edit([{ op: 'bind', slots: n, bones: [...new Set([...Object.keys(g.weights || {}), ...more])], gap: Math.round(Math.max(im.w, im.h) / 12) }]); } // 그림은 원래 따르던 본과 새 관절을 함께 따른다
+  return made;
+}
+
+module.exports = { joints, draft, grow, guess, KINDS, FACE };
