@@ -6,7 +6,7 @@
 const { IDENT, RAD, frame, mat, mul, inv, det, apply, wrap, clamp, parts, split, samplePose, solve, setupWorld, attachment, bindVerts, worldVerts, sizeOf, drawOrder, tracks, duration, sample, gridMat, gridRest, bend, CHANNELS } = Bone2D;
 const FPS = 30;
 const CONS = Object.keys(CHANNELS).filter(g => !['params', 'lattices'].includes(g)); // 제약 종류: ik, transform(본 따라가기), path(경로), physics(흔들림)
-const blank = () => ({ version: 3, bones: [], slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], skins: { default: {} }, anims: {}, images: {} });
+const blank = () => ({ version: 3, bones: [], slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], controls: [], skins: { default: {} }, anims: {}, images: {} });
 const round5 = (k, v) => typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v;
 const CURVES = { 선형: null, 계단: 'step', 부드럽게: [.42, 0, .58, 1], 가속: [.42, 0, 1, 1], 감속: [0, 0, .58, 1], 튕김: [.34, 1.56, .64, 1] };
 function uniq(base, taken) {
@@ -80,7 +80,7 @@ function edit(D) {
   const anims = () => Object.values(D().anims);
   const namesOf = type => type === 'anim' ? Object.keys(D().anims) : type === 'skin' ? Object.keys(D().skins)
     : type === 'event' ? [...new Set(anims().flatMap(a => Object.keys(a.events || {})))]
-    : D()[{ bone: 'bones', slot: 'slots', param: 'params', lattice: 'lattices' }[type] || type].map(o => o.name);
+    : D()[{ bone: 'bones', slot: 'slots', param: 'params', lattice: 'lattices', control: 'controls' }[type] || type].map(o => o.name);
   function* eachAtt() { for (const sk of Object.values(D().skins)) for (const sl of Object.values(sk)) yield* Object.values(sl); }
 
   // ── 본 ──
@@ -107,6 +107,7 @@ function edit(D) {
       const gone = descendants(name);
       for (const s of d.slots.filter(s => gone.has(s.bone))) remove('slot', s.name);
       for (const l of d.lattices.filter(l => gone.has(l.bone))) remove('lattice', l.name);
+      d.controls = d.controls.filter(c => !gone.has(c.bone));
       d.bones = d.bones.filter(b => !gone.has(b.name));
       pruneCons();
       for (const n of gone) { for (const a of eachAtt()) unbind(a, n); for (const a of anims()) delete a.bones?.[n]; }
@@ -130,8 +131,11 @@ function edit(D) {
     } else if (type === 'param') {
       for (const c of d.corners.filter(c => name in c.at)) remove('anim', c.anim); // 보정은 혼자서는 쓸모가 없다. 모양 애니메이션은 남긴다
       d.params = d.params.filter(p => p.name !== name);
+      for (const c of d.controls) c.params = c.params.map(n => n === name ? null : n);
+      d.controls = d.controls.filter(c => c.params.some(Boolean));
       for (const a of anims()) delete a.params?.[name];
     } else if (type === 'skin') { if (name === 'default') fail('기본 스킨은 지울 수 없습니다'); delete d.skins[name]; }
+    else if (type === 'control') d.controls = d.controls.filter(c => c.name !== name);
     else if (type === 'lattice') { d.lattices = d.lattices.filter(l => l.name !== name); for (const a of anims()) delete a.lattices?.[name]; }
     else {
       d[type] = d[type].filter(k => k.name !== name);
@@ -156,7 +160,7 @@ function edit(D) {
       for (const b of d.bones) { b.name = swap(b.name); b.parent = swap(b.parent); }
       for (const s of d.slots) s.bone = swap(s.bone);
       for (const g of CONS) for (const k of d[g]) { k.bones = k.bones.map(swap); if (k.target) k.target = swap(k.target); }
-      for (const l of d.lattices) l.bone = swap(l.bone);
+      for (const o of [...d.lattices, ...d.controls]) o.bone = swap(o.bone);
       for (const a of eachAtt()) rekey(a.weights, old, name);
       for (const a of anims()) rekey(a.bones, old, name);
     } else if (type === 'slot') {
@@ -175,7 +179,9 @@ function edit(D) {
       con('params', old).name = name;
       for (const a of anims()) rekey(a.params, old, name);
       for (const c of d.corners) rekey(c.at, old, name);
+      for (const c of d.controls) c.params = c.params.map(swap);
     }
+    else if (type === 'control') con('controls', old).name = name;
     else if (type === 'lattice') { con('lattices', old).name = name; for (const a of anims()) rekey(a.lattices, old, name); }
     else if (type === 'skin') { if (old === 'default') fail('기본 스킨의 이름은 바꿀 수 없습니다'); rekey(d.skins, old, name); }
     return name;
@@ -702,6 +708,22 @@ function edit(D) {
     return anim;
   }
 
+  // ── 컨트롤러 ──
+  // 화면에서 끄는 손잡이. 가로로 끌면 params[0], 세로로 끌면 params[1]의 값이 바뀐다(없으면 null). x, y, size(끝까지 가는 거리)는 본 공간이라 본을 따라다닌다.
+  // 에디터에만 있다: 동작에는 파라미터의 값만 키로 남아서 재생기는 컨트롤러를 모른다.
+  function setControl(name, v) {
+    const n = { ...con('controls', name), ...v }, used = n.params.filter(Boolean);
+    if (!used.length || new Set(used).size < used.length || !used.every(p => con('params', p))) fail('컨트롤러에는 서로 다른 파라미터가 하나나 둘 있어야 합니다');
+    if (!(n.size > 0 && [n.x, n.y].every(Number.isFinite) && bone(n.bone))) fail('컨트롤러의 크기는 0보다 커야 하고, 따라다닐 본이 있어야 합니다');
+    Object.assign(con('controls', name), n);
+  }
+  function createControl(params, { name = `${params.find(Boolean)} 컨트롤러`, bone = D().bones[0]?.name, x = 0, y = 0, size = 60 } = {}) {
+    const c = { name: uniq(name, namesOf('control')), bone, x, y, size, params: [params[0] || null, params[1] || null] };
+    D().controls.push(c);
+    try { setControl(c.name, {}); } catch (e) { D().controls.pop(); throw e; }
+    return c;
+  }
+
   // ── 키 ──
   // 트랙의 첫 키를 0초가 아닌 곳에 만들면, 0초에 원래 값(rest)을 같이 넣어서 그 사이가 움직이게 한다.
   // 키끼리 배열을 같이 쓰면 하나를 고칠 때 둘 다 바뀌므로 복사해서 넣는다.
@@ -714,7 +736,7 @@ function edit(D) {
   }
 
   return { bone, slot, con, namesOf, eachAtt, addBone, descendants, unbind, remove, rename, conOk, reparent, carry, place, alone, aim, duplicateMirror, mirrorPose, createIk, addCon, createFollow, createPhysics, createPath,
-    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, createParam, setRange, isShape, createCorner, createLattice, flatIn, setLattice, putKey };
+    insertSlot, shape, corners, createClip, createBox, placeImage, addImages, arrive, fit, remerge, replaceImage, attNames, attOf, addAttachment, setAttImage, moveSlotTo, merge, gather, reorder, deformKeys, setMesh, outline, retriangulate, insertVertex, deleteVertices, autoWeight, bind, createParam, setRange, isShape, createCorner, createLattice, flatIn, setLattice, createControl, setControl, putKey };
 }
 // 본 값 → 키 값
 const BONE_KEYS = {

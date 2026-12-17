@@ -24,10 +24,11 @@ module.exports = ({ at: [ox, oy], face, w, h, tilt = 0, yaw, pitch = 0, lean = 0
     뒷머리: { z: (u, v) => v > 0 ? mix(.02, .13, slope(v, .2, top)) : .02 - .1 * slope(-v, 0, .7) - .1 * slope(-v, .7, 2.5), hold: [-wide, wide] },
     모자: (l0, r0, b, t, l = Math.max(l0, -1.15 * wide), r = Math.min(r0, 1.15 * wide)) => ({ z: (u, v) => .06 + .3 * (r - l) * dome((2 * u - l - r) / (r - l)) * mix(1, .8, slope(v, b, t)), hold: [l, r] }), // 통이 굵을수록 앞면이 많이 나오고, 앞 챙이 가장 앞이다. 범위는 얼굴 폭 단위의 자리(flat의 값)이고, 머리 밖으로 길게 나간 장식은 통의 굵기에서 뺀다
   };
+  // much(v): 이 높이가 도는 양(0~1). 돌지 않는 것에 이어진 쪽은 0에 가깝게 둔다
   // (x, y)의 점이 옮겨 가는 만큼. a: 옆으로 돌린 정도(-1 왼쪽 ~ 1 오른쪽), b: 위아래, f: form의 하나나 깊이(숫자)
   const shift = (x, y, [a, b = 0], f = form.얼굴) => {
-    const { z, hold, nod = z } = typeof f === 'number' ? { z: () => f } : f, [u, v] = flat(x, y), d = z(u, v), S = Math.sin(yaw * a), C = Math.cos(yaw * a), P = Math.sin(pitch * b), Q = Math.cos(pitch * b), side = hold ? u - clamp(u, ...hold) : u;
-    const du = (d * S - side * (1 - C)) * face, dv = ((nod(u, v) * C - .4 * side * S) * P - clamp(v, -.8, top) * (1 - Q)) * face; // 먼저 옆으로 돌리고 그대로 위아래로 기울인다: 비스듬히 보면 먼 쪽 눈이 덜 올라가서 눈선이 기운다
+    const { z, hold, nod = z, much } = typeof f === 'number' ? { z: () => f } : f, [u, v] = flat(x, y), g = much ? face * much(v) : face, d = z(u, v), S = Math.sin(yaw * a), C = Math.cos(yaw * a), P = Math.sin(pitch * b), Q = Math.cos(pitch * b), side = hold ? u - clamp(u, ...hold) : u;
+    const du = (d * S - side * (1 - C)) * g, dv = ((nod(u, v) * C - .4 * side * S) * P - clamp(v, -.8, top) * (1 - Q)) * g; // 먼저 옆으로 돌리고 그대로 위아래로 기울인다: 비스듬히 보면 먼 쪽 눈이 덜 올라가서 눈선이 기운다
     return [du * c - dv * s, du * s + dv * c];
   };
   return { shift, flat, form, turned: Math.asin(s0) };

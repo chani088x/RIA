@@ -48,7 +48,7 @@ function makeSample() {
     skins.밤고양이[name] = { [image]: { image: image + '-밤' } };
   };
   const physics = [{ name: '꼬리 흔들림', bones: ['꼬리2', '꼬리3'], inertia: .3, strength: 120, damping: .25, gravity: 0, wind: 0, mix: [1] }];
-  const doc = { version: 3, bones, slots, ik, transform: [], path: [], physics, params: [], corners: [], lattices: [], skins, anims: {}, images };
+  const doc = { version: 3, bones, slots, ik, transform: [], path: [], physics, params: [], corners: [], lattices: [], controls: [], skins, anims: {}, images };
   const limb = (slotName, image, names) => {
     const s = slots.find(s => s.name === slotName), att = skins.default[slotName][image], W = setupWorld(doc), to = inv(W[s.bone]);
     const at = (n, x) => apply(to, ...apply(W[n], x, 0));

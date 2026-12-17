@@ -669,7 +669,7 @@ function upgrade(d) {
     Object.assign(d, { version: 2, transform: [], path: [], physics: [] });
   }
   if (d?.version === 2) Object.assign(d, { version: 3, params: [], corners: [] });
-  if (d?.version === 3) d.lattices ||= [];
+  if (d?.version === 3) { d.lattices ||= []; d.controls ||= []; }
   return d;
 }
 // 깨진 파일을 열어서 작업 중인 내용을 망치지 않도록 먼저 확인한다
@@ -702,13 +702,14 @@ function validate(d) {
       names[g].add(k.name);
     }
   }
-  need([d.corners, d.lattices].every(Array.isArray), '필수 항목이 빠져 있습니다');
+  need([d.corners, d.lattices, d.controls].every(Array.isArray), '필수 항목이 빠져 있습니다');
   names.lattices = new Set();
   for (const l of d.lattices) {
     need(typeof l.name === 'string' && !names.lattices.has(l.name) && names.bones.has(l.bone) && Array.isArray(l.slots) && l.slots.every(n => names.slots.has(n)), `격자 '${l.name}'의 본이나 슬롯이 없습니다`);
     need([l.x, l.y, l.rot, l.w, l.h].every(Number.isFinite) && l.w > 0 && l.h > 0 && [l.cols, l.rows].every(n => Number.isInteger(n) && n > 1) && l.points?.length === l.cols * l.rows * 2 && l.points.every(Number.isFinite), `격자 '${l.name}'의 값이 잘못됐습니다`);
     names.lattices.add(l.name);
   }
+  for (const c of d.controls) need(typeof c.name === 'string' && names.bones.has(c.bone) && [c.x, c.y, c.size].every(Number.isFinite) && c.size > 0 && c.params?.length === 2 && c.params.some(Boolean) && c.params.every(n => n === null || names.params.has(n)), `컨트롤러 '${c.name}'의 값이 잘못됐습니다`);
   for (const p of d.params) need(p.min <= p.value[0] && p.value[0] <= p.max && p.min < p.max, `파라미터 '${p.name}'의 범위가 잘못됐습니다`);
   for (const c of d.corners) need(Object.keys(c.at || {}).length > 1 && Object.entries(c.at).every(([n, v]) => d.params.some(p => p.name === n && p.min <= v && v <= p.max && v !== p.value[0])), `대각선 보정 '${c.anim}'의 값이 잘못됐습니다`);
   for (const { anim } of [...d.params, ...d.corners]) need(d.anims[anim] && !Object.keys(d.anims[anim].params || {}).length, `파라미터의 모양 '${anim}'이(가) 없거나, 다른 파라미터를 움직입니다`);

@@ -19,7 +19,7 @@ function match(names, want, what) {
   return names.filter(n => out.has(n));
 }
 const point = (p, what) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) ? p : fail(`${what}은(는) [x, y] 숫자 두 개여야 합니다`);
-const TYPES = ['bone', 'slot', ...Core.CONS, 'param', 'lattice', 'anim', 'skin', 'event'], typeOf = t => match(TYPES, t, '종류')[0];
+const TYPES = ['bone', 'slot', ...Core.CONS, 'param', 'lattice', 'control', 'anim', 'skin', 'event'], typeOf = t => match(TYPES, t, '종류')[0];
 // 커브 c에서 값이 q(0~1)가 되는 때 u와, 그 앞뒤로 나눈 커브 두 개. 베지어는 둘로 나눠도 베지어라서 모양이 똑같다
 function cut(c, q) {
   if (!c) return [q, null, null];
@@ -64,7 +64,7 @@ const OPS = {
   } },
   reparent: { help: '부모 바꾸기(화면 위치는 그대로). {name, parent}', run(E, a) { bone(E, a.name); if (a.parent) bone(E, a.parent); const gone = E.reparent(a.name, a.parent); return gone.length && `연결이 바뀌어 지운 제약: ${gone.join(', ')}`; } },
   mirrorBones: { help: '본과 그 아래를 좌우로 뒤집어 하나 더 만들기(왼팔 → 오른팔). {name}', run(E, a) { bone(E, a.name); return `만든 본: ${E.duplicateMirror(a.name).join(', ')}`; } },
-  rename: { help: '이름 바꾸기. {type: bone|slot|ik|transform|path|physics|param|lattice|anim|skin|event, name, to}', run(E, a) { const type = typeOf(a.type), list = match(E.namesOf(type), a.name, '이름'); if (list.length > 1) fail(`이름은 하나씩 바꿀 수 있습니다. '${a.name}'에 맞는 것: ${list.join(', ')}`); E.rename(type, list[0], String(a.to ?? '')); } },
+  rename: { help: '이름 바꾸기. {type: bone|slot|ik|transform|path|physics|param|lattice|control|anim|skin|event, name, to}', run(E, a) { const type = typeOf(a.type), list = match(E.namesOf(type), a.name, '이름'); if (list.length > 1) fail(`이름은 하나씩 바꿀 수 있습니다. '${a.name}'에 맞는 것: ${list.join(', ')}`); E.rename(type, list[0], String(a.to ?? '')); } },
   remove: { help: '지우기. {type, names(또는 name): 이름|[이름들]|"무늬*"}. 본을 지우면 그 아래와 달린 슬롯도 지워진다', run(E, a) { const type = typeOf(a.type), list = match(E.namesOf(type), a.names ?? a.name, '이름'); for (const n of list) if (E.namesOf(type).includes(n)) E.remove(type, n); return `지운 것: ${list.join(', ')}`; } },
   slotBone: { help: '그림을 다른 본에 달기(화면 위치는 그대로). {slots, bone}', run(E, a) { bone(E, a.bone); const list = match(E.namesOf('slot'), a.slots, '슬롯'); for (const n of list) E.moveSlotTo(n, a.bone); return `${list.length}개`; } },
   setSlot: { help: '슬롯의 값 바꾸기. {slots, color?:[r,g,b,a](0~1), blend?: normal|add|multiply|screen|overlay, att?: 보일 그림 이름|null(숨김)}', run(E, a) {
@@ -121,7 +121,7 @@ const OPS = {
     if (att.uvs && Core.outside(att, Core.maskOf(im.w, im.h, i => alpha[i])) > .01) return `새 그림이 '${s}'의 메시보다 커서 일부가 보이지 않습니다. grid로 메시를 다시 만들거나, 기본 그림에서 메시를 넓혀 주세요`; } },
   anim: { help: '애니메이션 만들기. {name, copy?: 베낄 애니메이션}', run(E, a, P) { if (!a.name || P.doc.anims[a.name]) fail('새 애니메이션의 이름을 정해 주세요'); P.doc.anims[a.name] = a.copy ? structuredClone(P.doc.anims[match(E.namesOf('anim'), a.copy, '애니메이션')[0]]) : {}; } },
   keys: { help: `키 넣기. {anim, bone|slot|param|lattice|ik|transform|path|physics|event|order, 값: [[초, 값...], ...], curve?, merge?}
-    bone: rotate [[0,0],[1,15]] (셋업에서 더 돈 각도), translate [[t,x,y]], scale [[t,sx,sy]] (1이 그대로), shear [[t,x,y]]
+    bone: rotate [[0,0],[1,15]] (셋업에서 더 돈 각도), translate [[t,x,y]] (부모 본의 방향으로 잰다: 위로 선 본에 붙었으면 x가 위, y가 왼쪽), scale [[t,sx,sy]] (1이 그대로), shear [[t,x,y]]
     slot: att [[t,"그림 이름"|null]], color [[t,r,g,b,a]] / ik·transform·physics: mix / path: position, spacing, mix / event: fire [[t,"내용"]]
     param: value [[t,값]] (addParam으로 만든 것. 모양은 실행할 때 더해지므로 값만 넣는다)
     lattice: points [[t, dx,dy, dx,dy, ...]] (점마다 옮긴 거리. 왼쪽 위 점부터 오른쪽으로 한 줄씩. 손으로 밀 때는 deform의 lattice가 쉽다)
@@ -170,6 +170,12 @@ const OPS = {
     if (!a.at || typeof a.at !== 'object' || Object.keys(a.at).length < 2) fail('at은 {"각도X": 1, "각도Y": 1}처럼 파라미터 두 개 이상과 값이어야 합니다');
     for (const n in a.at) if (!E.namesOf('param').includes(n)) fail(`파라미터 '${n}'이(가) 없습니다`);
     return `보정 애니메이션 '${E.createCorner({ ...a.at }, a.name)}'`;
+  } },
+  control: { help: '파라미터를 화면에서 끌어 움직이는 컨트롤러 만들기. {params: [가로로 끌 파라미터|null, 세로로 끌 파라미터|null], at: [x,y], name?, size?: 끝까지 가는 거리(px, 기본 60), bone?: 따라다닐 본(기본은 첫 본)}. 에디터에서만 보이고, 끌면 파라미터의 키가 들어간다. 끌었을 때 앞에 있는 것은 많이, 뒤에 있는 것은 적게 가도록 파라미터의 모양에 깊이를 넣어야 입체로 보인다', run(E, a, P) {
+    if (!Array.isArray(a.params) || a.params.length > 2) fail('params는 ["각도X", "각도Y"]처럼 가로와 세로 파라미터여야 합니다. 없는 쪽은 null입니다');
+    const b = a.bone ? bone(E, a.bone).name : P.doc.bones[0]?.name ?? fail('본이 없습니다'), w = setupWorld(P.doc)[b], [x, y] = apply(inv(w), ...point(a.at, 'at'));
+    const c = E.createControl([0, 1].map(i => a.params[i] ? match(E.namesOf('param'), a.params[i], '파라미터')[0] : null), { name: a.name, bone: b, x, y, size: finite(a.size ?? 60, 'size') / Math.hypot(w[0], w[1]) });
+    return `컨트롤러 '${c.name}': ${c.params.map((n, i) => n && `${['가로', '세로'][i]} ${n}`).filter(Boolean).join(', ')}`;
   } },
   lattice: { help: `격자 만들기(Live2D의 워프 디포머). 얼굴이나 머리카락처럼 부드럽게 휠 곳을 네모로 감싸고, 그 점을 옮겨 안의 그림을 통째로 휜다. {bone, slots?: 이 그림만, cols?: 5, rows?: 5, box?: [왼쪽,아래,오른쪽,위](안 주면 그림에 맞춘다), rot?: 네모를 가운데에서 돌릴 각도, name?}
     bone과 그 아래 본을 따라가는 그림이 휘고, 격자는 본을 따라 움직인다. 안쪽 본의 격자부터 걸린다. 메시가 아닌 그림은 메시로 바꾼다. 점은 keys의 lattice나 deform의 lattice로 옮긴다. 본 자체는 옮기지 않는다`, run(E, a, P) {
@@ -276,12 +282,12 @@ class Project {
     if (files.length < 2) fail('합칠 프로젝트를 두 개 이상 정해 주세요');
     const d = Core.blank(), srcs = {}, notes = [], tags = [], all = files.map(f => {
       const { doc: q, E, srcs: art } = Project.open(f), tag = Core.uniq(path.basename(f).replace(/(-parts|-anim)?(\.bones)?\.json$/i, ''), tags), to = n => `${tag} ${n}`; tags.push(tag);
-      for (const type of ['bone', 'slot', ...Core.CONS, 'param', 'lattice', 'event']) for (const n of [...E.namesOf(type)]) E.rename(type, n, to(n));
+      for (const type of ['bone', 'slot', ...Core.CONS, 'param', 'lattice', 'control', 'event']) for (const n of [...E.namesOf(type)]) E.rename(type, n, to(n));
       for (const n of new Set([...q.params, ...q.corners].map(o => o.anim))) E.rename('anim', n, to(n)); // 파라미터의 모양은 저마다의 것이라 묶지 않는다
       const slots = E.namesOf('slot');
       for (const a of E.eachAtt()) { if (a.image) a.image = to(a.image); if (a.clip) a.end ||= slots.at(-1); } // 끝을 안 정한 클리핑이 위에 쌓은 것까지 자르지 않게
       for (const n in q.images) { d.images[to(n)] = q.images[n]; srcs[to(n)] = art[n]; }
-      for (const k of ['bones', 'slots', ...Core.CONS, 'params', 'corners', 'lattices']) d[k].push(...q[k]);
+      for (const k of ['bones', 'slots', ...Core.CONS, 'params', 'corners', 'lattices', 'controls']) d[k].push(...q[k]);
       for (const n in q.skins) Object.assign(d.skins[n] ||= {}, q.skins[n]);
       return { tag, slots, anims: q.anims };
     });
@@ -444,6 +450,7 @@ class Project {
     if (d.params.length) out.push('');
     for (const p of d.params) out.push(`파라미터 '${p.name}': ${num(p.min)}부터 ${num(p.max)}까지, 원래 값 ${num(p.value[0])}, 모양 '${p.anim}'`);
     for (const c of d.corners) out.push(`대각선 보정 '${c.anim}': ${flat(c.at)}`);
+    for (const c of d.controls) out.push(`컨트롤러 '${c.name}' @${c.bone}: ${flat(apply(w[c.bone], c.x, c.y))}, ${c.params.map((n, i) => n && `${['가로', '세로'][i]} ${n}`).filter(Boolean).join(', ')}`);
     if (d.lattices.length) out.push('');
     for (const l of d.lattices) { const m = mul(w[l.bone], gridMat(l)); out.push(`격자 '${l.name}' @${l.bone}: 가운데 ${flat([m[4], m[5]])}, 너비 ${num(l.w)}, 높이 ${num(l.h)}, 점 ${l.cols}×${l.rows}${l.slots.length ? `, 그림 ${l.slots.join(', ')}` : ''}`); }
     if (Object.keys(d.skins).length > 1) out.push('', `스킨: ${Object.keys(d.skins).join(', ')}`);

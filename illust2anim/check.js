@@ -1,7 +1,8 @@
 // 만든 애니메이션을 숫자로 검사한다: 발이 미끄러지는지, 숨 쉴 때 몸이 커지는지, 천이 뒤집히는지, 반복되는 곳에서 튀는지, 입이 제자리에서 끊기지 않고 여닫히는지, 닿아 있던 부위가 떨어지는지.
+// 흔들림을 끄고 한 번, 켜고 한 번 검사한다(stages). 끈 채로 걸리면 동작 탓이고, 켰을 때만 걸리면 흔들림 탓이다.
 // node check.js <파일.bones.json> [애니메이션] 으로 따로 돌릴 수도 있다. i2a가 만들 때마다 돌린다.
 'use strict';
-const path = require('path'), BONE = path.join(__dirname, '..', 'bone-editor'), B = require(path.join(BONE, 'runtime.js')), Core = require(path.join(BONE, 'core.js')), { touch, pin } = require('./touch.js'), { guess } = require('./tree.js');
+const path = require('path'), BONE = path.join(__dirname, '..', 'bone-editor'), B = require(path.join(BONE, 'runtime.js')), Core = require(path.join(BONE, 'core.js')), { touch, pin } = require('./touch.js'), { guess } = require('./tree.js'), { over } = require('./range.js');
 
 // 닿아 있던 부위들이 함께 움직이는지: 맞닿은 자리 가운데 벌어지지 않는 곳(관절)이 있으면 이어진 것이다. 이어진 것끼리 묶어서, 가장 큰 덩어리와 따로 노는 것들을 알린다
 function apart(doc, anim, alpha, plan) {
@@ -30,6 +31,30 @@ function apart(doc, anim, alpha, plan) {
       const gap = Math.min(...pairs.filter(p => set.includes(p.i) !== set.includes(p.j)).map(far)); return Number.isFinite(gap) ? [`${set.map(i => list[i].s.name).join(', ')}: 닿아 있던 부위에서 ${gap.toFixed(0)}px 떨어집니다. 붙은 곳과 축이 맞는지 보세요`] : []; });
 }
 
+// 메시가 접혀 뒤집힌 넓이의 비율. base: 그린 그대로의 점들
+const area = (v, [i, j, k]) => ((v[j * 2] - v[i * 2]) * (v[k * 2 + 1] - v[i * 2 + 1]) - (v[k * 2] - v[i * 2]) * (v[j * 2 + 1] - v[i * 2 + 1])) / 2;
+function folds(a, base) {
+  const tris = Array.from({ length: a.tris.length / 3 }, (_, i) => a.tris.slice(i * 3, i * 3 + 3)).map(t => [t, area(base, t)]).filter(([, v]) => Math.abs(v) > 8), all = tris.reduce((n, [, v]) => n + Math.abs(v), 0) || 1;
+  return v => tris.reduce((n, [t, w]) => n + (area(v, t) / w < 0 ? Math.abs(w) : 0), 0) / all;
+}
+
+// 컨트롤러를 끝까지 끌었을 때 입체로 보이는지: 앞에 있는 것은 많이, 뒤에 있는 것은 적게 가거나 반대로 가야 한다. 모두 같은 거리를 가면 종이를 미는 것과 같다. 끝에서 그림이 접히는지도 본다
+function depth(doc) {
+  const bad = [], p = new B.Player({ ...doc, physics: [] }), list = doc.slots.map(s => [s, doc.skins.default[s.name]?.[s.att]]).filter(([, a]) => a?.image);
+  const see = at => { for (const q of doc.params) p.set(q.name, at[q.name] ?? q.value[0]); p.update(0); return list.map(([s, a]) => Float64Array.from(B.worldVerts(doc, p.setup, p.world, s, a, p.pose))); }, rest = see({}), fold = list.map(([, a], i) => a.uvs && folds(a, rest[i]));
+  for (const c of doc.controls) {
+    const ends = c.params.map(n => { const q = n && doc.params.find(q => q.name === n); return q ? [q.min, q.max].filter(v => v !== q.value[0]) : []; }), torn = {};
+    c.params.forEach((n, k) => { for (const v of ends[k]) {
+      const go = see({ [n]: v }).flatMap((now, i) => Array.from({ length: now.length / 2 }, (_, j) => [0, 1].map(x => now[j * 2 + x] - rest[i][j * 2 + x]))), most = Math.max(...go.map(d => Math.hypot(...d))), far = go.filter(d => Math.hypot(...d) > .05 * most).map(d => d[k]).sort((a, b) => a - b), at = x => far[Math.floor((far.length - 1) * x)];
+      if (most < .5) bad.push(`컨트롤러 '${c.name}': ${n}을(를) ${v}까지 끌어도 움직이는 것이 없습니다`);
+      else if (at(.97) - at(.03) < .15 * most) bad.push(`컨트롤러 '${c.name}': ${n}을(를) ${v}까지 끌면 모두 똑같이 ${most.toFixed(1)}px 갑니다. 앞에 있는 것은 많이, 뒤에 있는 것은 적게 가야 입체로 보입니다`);
+    } });
+    for (const x of [...ends[0], null]) for (const y of [...ends[1], null]) see({ ...(x === null ? {} : { [c.params[0]]: x }), ...(y === null ? {} : { [c.params[1]]: y }) }).forEach((v, i) => { const n = list[i][0].name, f = fold[i] ? fold[i](v) : 0; if (f > .002 && f > (torn[n]?.[0] || 0)) torn[n] = [f, [x, y].filter(q => q !== null).join(', ')]; });
+    for (const [n, [f, at]] of Object.entries(torn)) bad.push(`컨트롤러 '${c.name}': ${at}까지 끌면 ${n}이(가) 접혀 뒤집힙니다(넓이의 ${(f * 100).toFixed(1)}%)`);
+  }
+  return bad;
+}
+
 function check(doc, anim = '대기', { alpha, plan } = {}) {
   if (!doc.anims[anim]) return [];
   const bad = [], setup = B.setupWorld(doc), big = Math.max(...Object.values(doc.images).map(im => Math.max(im.w, im.h))), dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -38,12 +63,14 @@ function check(doc, anim = '대기', { alpha, plan } = {}) {
   const solo = film([], p => body.map(n => size(p.world[n]))); // 숨은 대기만 보고 잰다. 둘러보기는 몸을 일부러 좁힌다
   body.forEach((n, i) => { const want = size(setup[n]), grow = Math.max(...solo.flatMap(f => f[i].map((v, k) => Math.abs(v / want[k] - 1)))); if (grow > .005) bad.push(`${n}: 숨 쉴 때 크기가 ${(grow * 100).toFixed(1)}% 바뀝니다`); });
   const feet = doc.ik.filter(k => k.bones.length > 1).map(k => doc.bones.find(b => b.name === k.bones.at(-1))).filter(b => /다리/.test(b.name)), meshes = doc.slots.map(s => [s, doc.skins.default[s.name]?.[s.att]]).filter(([, a]) => a?.image && a.uvs);
-  const full = film(['눈깜빡임', '둘러보기'].filter(n => doc.anims[n]), p => [feet.map(({ name, len }) => { const w = p.world[name]; return [w[0] * len + w[4], w[1] * len + w[5]]; }), meshes.map(([s, a]) => Float64Array.from(B.worldVerts(doc, setup, p.world, s, a, p.pose)))]);
+  const layers = ['눈깜빡임', '둘러보기'].filter(n => doc.anims[n]), hold = Object.keys(plan?.부위 || {}).filter(n => plan.부위[n].짚은곳 !== undefined && setup[`${n} 본-target`]).map(n => doc.bones.find(b => b.name === `${n} 본`));
+  const full = film(layers, p => [feet.map(({ name, len }) => { const w = p.world[name]; return [w[0] * len + w[4], w[1] * len + w[5]]; }), meshes.map(([s, a]) => Float64Array.from(B.worldVerts(doc, setup, p.world, s, a, p.pose))), hold.map(({ name, len }) => { const w = p.world[name], t = p.world[`${name}-target`]; return dist([w[0] * len + w[4], w[1] * len + w[5]], [t[4], t[5]]); })]);
   feet.forEach(({ name }, i) => { const d = Math.max(...full.map(([at]) => dist(at[i], full[0][0][i]))); if (d > .001 * big) bad.push(`${name}: 발이 ${d.toFixed(1)}px 미끄러집니다`); });
+  hold.forEach(({ name }, i) => { const n = name.slice(0, -2), d = Math.max(...full.map(f => f[2][i])); if (d > .003 * big) bad.push(`${n}: 손목이 짚은 자리에서 ${d.toFixed(1)}px 벌어집니다. 팔을 '${n} 위'와 '${n} 아래'로 나누면 팔꿈치가 굽어서 붙어 있습니다`); });
+  bad.push(...over(doc, plan, anim, layers));
+  doc.slots.reduce((on, s) => { const a = doc.skins.default[s.name]?.[s.att]; if (a?.clip && on) bad.push(`${on.name}: 끝(${on.end})까지 가기 전에 ${s.name}이(가) 시작해서 그 사이의 그림이 엉뚱한 모양으로 잘립니다`); return a?.clip ? { name: s.name, end: a.end } : on?.end === s.name ? null : on; }, null); // 클리핑은 한 번에 하나만 켜진다
   meshes.forEach(([s, a], m) => {
-    const V = full.map(f => f[1][m]), at = (v, i) => [v[i * 2], v[i * 2 + 1]], area = (v, t) => { const [p, q, r] = t.map(i => at(v, i)); return ((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])) / 2; };
-    const base = B.worldVerts(doc, setup, setup, s, a), tris = Array.from({ length: a.tris.length / 3 }, (_, i) => a.tris.slice(i * 3, i * 3 + 3)).map(t => [t, area(base, t)]).filter(([, v]) => Math.abs(v) > 8), all = tris.reduce((n, [, v]) => n + Math.abs(v), 0) || 1;
-    const flip = Math.max(...V.map(v => tris.reduce((n, [t, w]) => n + (area(v, t) / w < 0 ? Math.abs(w) : 0), 0))) / all; if (flip > .002) bad.push(`${s.name}: 천이 접혀 뒤집히는 곳이 있습니다(넓이의 ${(flip * 100).toFixed(1)}%)`);
+    const V = full.map(f => f[1][m]), at = (v, i) => [v[i * 2], v[i * 2 + 1]], flip = Math.max(...V.map(folds(a, B.worldVerts(doc, setup, setup, s, a)))); if (flip > .002) bad.push(`${s.name}: 천이 접혀 뒤집히는 곳이 있습니다(넓이의 ${(flip * 100).toFixed(1)}%)`);
     const steps = V.map((v, f) => { const w = V[(f + 1) % V.length]; let far = 0; for (let i = 0; i < v.length / 2; i++) far = Math.max(far, dist(at(v, i), at(w, i))); return far; }), seam = Math.max(steps.pop(), steps.shift()), most = Math.max(...steps); // 시간을 더하다 생긴 오차로 튐이 첫 장 다음에 오기도 한다
     if (seam > 1.5 * most + .001 * big) bad.push(`${s.name}: 반복되는 곳에서 ${seam.toFixed(1)}px 튑니다(다른 장은 최대 ${most.toFixed(1)}px)`);
   });
@@ -68,8 +95,14 @@ function check(doc, anim = '대기', { alpha, plan } = {}) {
   if (alpha) bad.push(...apart(doc, anim, alpha, plan));
   return bad;
 }
-module.exports = { check };
+// 컨트롤러, 흔들림을 끈 동작, 흔들림을 켠 동작. 켠 쪽에는 새로 생긴 것만 남긴다
+function stages(doc, anim = '대기', opt) {
+  const key = s => s.replace(/-?[\d.]+(?=px|%|도)/g, ''), 동작 = check({ ...doc, physics: [] }, anim, opt), seen = new Set(동작.map(key));
+  return { 컨트롤러: depth(doc), 동작, 흔들림: doc.physics.length ? check(doc, anim, opt).filter(s => !seen.has(key(s))) : [] };
+}
+const report = ({ 컨트롤러, 동작, 흔들림 }) => [['4 컨트롤러', 컨트롤러], ['5 동작(흔들림을 끄고)', 동작], ['6 흔들림(켰을 때 새로 생긴 것)', 흔들림]].filter(([, l]) => l.length).map(([n, l]) => `움직임 검사에서 걸린 것, ${n}:\n  ${l.join('\n  ')}`).join('\n') || '움직임 검사 통과(컨트롤러의 깊이, 흔들림을 끈 동작, 흔들림을 켠 동작)';
+module.exports = { check, stages, report, depth };
 if (require.main === module) {
-  const { Project } = require(path.join(BONE, 'project.js')), [file, anim] = process.argv.slice(2), sheet = path.join(path.dirname(file), '설계도.json'), p = Project.open(file), bad = check(p.doc, anim, { alpha: n => p.alpha(n), plan: require('fs').existsSync(sheet) ? JSON.parse(require('fs').readFileSync(sheet, 'utf8')) : undefined });
-  console.log(bad.join('\n') || '움직임 검사 통과'); process.exitCode = bad.length ? 1 : 0;
+  const { Project } = require(path.join(BONE, 'project.js')), [file, anim] = process.argv.slice(2), sheet = path.join(path.dirname(file), '설계도.json'), p = Project.open(file), bad = stages(p.doc, anim, { alpha: n => p.alpha(n), plan: require('fs').existsSync(sheet) ? JSON.parse(require('fs').readFileSync(sheet, 'utf8')) : undefined });
+  console.log(report(bad)); process.exitCode = Object.values(bad).flat().length ? 1 : 0;
 }

@@ -52,6 +52,10 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = make(); assert code == 0 and '아직 초벌입니다' in out and plan(room)['부위']['랜턴']['움직임'] == '매달림' and os.path.exists(os.path.join(room, '확인-본.png')), out
     def edit(p): p['검토'] = '벽에 박힌 등이다'; p['부위']['랜턴']['움직임'] = '고정'
     plan(room, edit); code, out = make(); assert code == 0 and '초벌' not in out and plan(room)['부위']['랜턴']['움직임'] == '고정' and plan(room)['검토'] == '벽에 박힌 등이다', out
+    # 단계별 검토: 얼굴이 없는 그림에는 얼굴 단계가 없고, 적지 않은 단계가 남아 있으면 초벌이다. 원본과 다시 겹친 것을 나란히 둔다
+    plan(room, lambda p: p.pop('검토')); code, out = make(); steps = plan(room)['검토']; assert list(steps)[:3] == ['1 범위', '2 레이어', '3 본'] and '4 얼굴' not in steps and not any(steps.values()) and '아직 초벌입니다' in out and '움직임 범위가 없습니다' in out and os.path.exists(os.path.join(room, '확인-레이어.png')), out
+    plan(room, lambda p: p.update(검토={k: '' if k == '5 동작' else '봤다' for k in p['검토']}, 범위={'랜턴': [-5, 5]})); code, out = make(); assert '아직 초벌입니다' in out and '5 동작:' in out and '3 본:' not in out and '움직임 범위가 없습니다' not in out, out
+    plan(room, lambda p: p['검토'].update({'5 동작': '봤다'})); code, out = make(); assert code == 0 and '초벌' not in out and plan(room)['범위'] == {'랜턴': [-5, 5]}, out
     def wrong(p): p['부위']['랜턴']['움직임'] = '춤'
     plan(room, wrong); code, out = make(); assert code == 1 and '설계도: 랜턴' in out and plan(room)['부위']['랜턴']['움직임'] == '춤', out
 

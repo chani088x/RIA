@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const B = require('./runtime.js'), G = require('./geom.js');
 const near = (a, b, e = 1e-4) => assert(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 const bone = (name, parent, o) => ({ name, parent, x: 0, y: 0, rot: 0, sx: 1, sy: 1, len: 50, ...o });
-const doc = (bones, o) => ({ version: 3, bones, slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], skins: { default: {} }, anims: {}, images: {}, ...o });
+const doc = (bones, o) => ({ version: 3, bones, slots: [], ik: [], transform: [], path: [], physics: [], params: [], corners: [], lattices: [], controls: [], skins: { default: {} }, anims: {}, images: {}, ...o });
 const meshArea = (pts, t) => { let s = 0; for (let i = 0; i < t.length; i += 3) { const [a, b, c] = [pts[t[i]], pts[t[i + 1]], pts[t[i + 2]]]; const k = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); assert(k > 0); s += k / 2; } return s; };
 
 // 키프레임
@@ -446,6 +446,16 @@ try {
     assert.throws(() => q.edit([{ op: 'keys', anim: '값', param: '위', value: [[0, 11]] }]), /0부터 10까지/); assert.throws(() => q.edit([{ op: 'remove', type: 'anim', name: '고개 모양' }]), /파라미터를 먼저/); assert.throws(() => q.edit([{ op: 'addParam', anim: '값' }]), /다른 파라미터/);
     q.save(at('값가.bones.json')); const [j] = Project.join([at('값가.bones.json'), at('값가.bones.json')]); assert.deepEqual(j.doc.params.map(p => [p.name, p.anim]).slice(0, 3), [['값가 고개', '값가 고개 모양'], ['값가 위', '값가 옮김'], [j.doc.params[2].name, j.doc.params[2].anim]]); assert.equal(new Set(j.doc.params.map(p => p.anim)).size, 4); assert.equal(j.doc.corners.length, 2); assert(j.doc.anims.값);
     q.edit([{ op: 'remove', type: 'param', name: '위' }]); assert.deepEqual([q.doc.corners, Object.keys(q.doc.anims.값.params), q.doc.anims['옆+위 보정']], [[], ['고개'], undefined]);
+  }
+  { // 컨트롤러: 파라미터를 끄는 손잡이. 이름을 바꾸고, 합치고, 지워도 파라미터와 본을 따라다닌다
+    const q = new Project(); q.add([at('a.psd')]); q.edit(['옆', '위'].flatMap((n, i) => [{ op: 'keys', anim: n, bone: '얼굴', translate: [[0, i ? 0 : -9, i ? -9 : 0], [1, 0, 0], [2, i ? 0 : 9, i ? 9 : 0]] }, { op: 'addParam', anim: n }]));
+    q.edit([{ op: 'setBone', name: '얼굴', rot: 90, sx: 2, sy: 2 }]); const [, , , , bx, by] = B.setupWorld(q.doc).얼굴; q.edit([{ op: 'control', params: ['옆', '위'], at: [bx, by + 20], name: '고개', bone: '얼굴' }, { op: 'control', params: [null, '위'], at: [0, 0] }]);
+    const [a, b] = q.doc.controls; near(a.x, 10, .01); near(a.y, 0, .01); near(a.size, 30, .01); assert.deepEqual([b.name, b.bone, b.params, b.size], ['위 컨트롤러', q.doc.bones[0].name, [null, '위'], 60]); assert.match(q.info(), /컨트롤러 '고개' @얼굴: .*가로 옆, 세로 위/);
+    for (const op of [{ params: [] }, { params: ['옆', '옆'] }, { params: ['없음'] }, { params: ['옆'], size: 0 }, { params: '옆' }, { params: ['옆'], at: [1] }]) assert.throws(() => q.edit([{ op: 'control', at: [0, 0], ...op }])); assert.equal(q.doc.controls.length, 2);
+    q.edit([{ op: 'rename', type: 'param', name: '옆', to: '좌우' }, { op: 'rename', type: 'bone', name: '얼굴', to: '머리' }, { op: 'rename', type: 'control', name: '고개', to: '얼굴' }]); assert.deepEqual(q.doc.controls.map(c => [c.name, c.bone, c.params[0]]), [['얼굴', '머리', '좌우'], ['위 컨트롤러', q.doc.bones[0].name, null]]);
+    q.save(at('손잡이.bones.json')); const [j] = Project.join([at('손잡이.bones.json'), at('손잡이.bones.json')]); assert.equal(j.doc.controls.length, 4); assert(j.doc.controls.every(c => j.doc.bones.some(b => b.name === c.bone) && c.params.every(n => !n || j.doc.params.some(p => p.name === n)))); B.validate(JSON.parse(JSON.stringify(j.doc)));
+    { const bad = structuredClone(q.doc); bad.controls[0].params = ['없음', null]; assert.throws(() => B.validate(bad)); const old = structuredClone(q.doc); delete old.controls; assert.deepEqual(B.upgrade(old).controls, []); }
+    q.edit([{ op: 'remove', type: 'param', name: '위' }]); assert.deepEqual(q.doc.controls.map(c => c.params), [['좌우', null]], '남은 파라미터가 없는 컨트롤러는 같이 지운다'); q.edit([{ op: 'remove', type: 'control', name: '얼굴' }]); assert.deepEqual(q.doc.controls, []);
   }
   { // 격자: 만들고, 밀고, 점의 수를 바꾸고, 본을 따로 옮기고, 이름을 바꾸고, 합치고, 지워도 휜 그림이 그대로다
     const q = new Project(); q.add([at('a.psd')]); q.edit([{ op: 'grid', slots: '몸', cols: 6, rows: 6 }, { op: 'lattice', bone: 'root', name: '휨' }, { op: 'lattice', bone: '얼굴', cols: 3, rows: 4 }, { op: 'deform', anim: '대기', lattice: '휨', t: .5, at: [0, 20], r: 30, move: [4, 2] }, { op: 'deform', anim: '대기', lattice: '얼굴 격자', t: 0, at: [0, 20], r: 60, scale: 1.2, rotate: 8 }]);

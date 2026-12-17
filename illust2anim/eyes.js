@@ -59,4 +59,19 @@ function lids(p, list) {
   if (done) p.doc.anims.눈모양 = shape; // 편집할 때마다 문서가 새로 만들어지므로 다 모은 뒤에 넣는다
   return done;
 }
-module.exports = { lids, lineOf };
+// 시선: 눈알은 공이다. 눈동자는 겉을 따라 밀려나며 보는 쪽으로 좁아지고, 눈꺼풀과 눈썹은 위아래를 조금 따라간다. 눈동자만 납작하게 밀면 스티커가 미끄러지는 것처럼 보인다
+// eyes: { look: 눈동자의 본, lid?: 눈꺼풀의 본, E: 눈의 범위 }. move(본, dx, dy): 화면에서의 이동을 본의 값으로
+function gaze(p, eyes, move) {
+  const way = [-1, 0, 1], keys = (bone, prop, anim, f) => ({ op: 'keys', anim, bone, [prop]: way.map((v, i) => [i, ...f(v).map(r2)]) });
+  p.edit([...eyes.flatMap(({ look, lid, E }) => [keys(look, 'translate', '시선X', v => move(look, .1 * v * E.w, 0)), keys(look, 'scale', '시선X', v => [1 - .12 * v * v, 1]), keys(look, 'translate', '시선Y', v => move(look, 0, .06 * v * E.w)), keys(look, 'scale', '시선Y', v => [1, 1 - .08 * v * v]),
+    ...(lid ? [keys(lid, 'translate', '시선Y', v => move(lid, 0, (v < 0 ? .05 : .02) * v * E.w))] : [])])]);
+  const shut = p.doc.anims.눈모양; // 따라 내려온 눈꺼풀: 눈을 22% 감은 모양. 올려다보면 조금 더 뜬다
+  if (shut) { const A = p.doc.anims.시선Y, part = (keys, t) => B.sample(keys, t).map(r2), tracks = [...B.tracks(shut)].filter(q => ['bones', 'deform'].includes(q.group)), put = (a, { group, name, prop }, keys) => { ((a[group] ||= {})[name] ||= {})[prop] = keys; };
+    for (const q of tracks) put(A, q, [[0, .32], [1, .1], [2, 0]].map(([t, at]) => ({ t, v: part(q.keys, at) }))); }
+  p.edit(['시선X', '시선Y'].map(anim => ({ op: 'addParam', anim })));
+  if (shut && p.doc.params.some(q => q.name === '눈감기')) for (const [v, at, what] of [[-1, .32, '아래'], [1, 0, '위']]) { // 감을 때는 따라간 만큼을 되돌린다: 더하기만 하면 눈꺼풀이 감은 선을 지나친다
+    const name = `시선 보정 ${what}`; p.edit([{ op: 'corner', at: { 눈감기: 1, 시선Y: v }, name }]);
+    for (const q of B.tracks(p.doc.anims.눈모양)) if (['bones', 'deform'].includes(q.group)) ((p.doc.anims[name][q.group] ||= {})[q.name] ||= {})[q.prop] = [{ t: 0, v: B.sample(q.keys, at).map(x => r2(-x)) }];
+  }
+}
+module.exports = { lids, lineOf, gaze };

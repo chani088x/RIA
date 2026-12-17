@@ -332,7 +332,10 @@ function keyCurrent() {
   const pose = samplePose(S.doc, a, S.t);
   if (type === 'bone') for (const p of ['translate', 'rotate', 'scale', ...(a.bones?.[name]?.shear ? ['shear'] : [])]) keyBone(bone(name), p, pose.bones[name]);
   else if (type === 'event') return addEvent(name);
-  else if (type === 'param') { if (shaping()) return toast('모양을 고치는 중에는 파라미터의 키를 넣을 수 없습니다. 동작 애니메이션을 고르세요'); putKey('params', name, 'value', pose.params[name].value, con('params', name).value); }
+  else if (type === 'param' || type === 'control') {
+    if (shaping()) return toast('모양을 고치는 중에는 파라미터의 키를 넣을 수 없습니다. 동작 애니메이션을 고르세요');
+    for (const n of type === 'param' ? [name] : con('controls', name).params.filter(Boolean)) putKey('params', n, 'value', pose.params[n].value, con('params', n).value);
+  }
   else if (type === 'lattice') putKey('lattices', name, 'points', pose.lattices[name].points, con('lattices', name).points);
   else if (CONS.includes(type)) for (const p of CHANNELS[type]) putKey(type, name, p, pose[type][name][p], con(type, name)[p]);
   else for (const n of picked()) {

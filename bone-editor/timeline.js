@@ -8,7 +8,7 @@ const PROPS = { translate: ['이동', '#7db4ff'], rotate: ['회전', '#7ddc9a'],
   value: ['값', '#b7e36b'], draw: ['순서', '#e9c46a'], events: ['이벤트', '#ffd166'] };
 // 트랙 종류 → 선택 종류. draw는 슬롯 전체의 순서라서 고를 대상이 없다.
 const SEL_OF = { bones: 'bone', slots: 'slot', deform: 'slot', events: 'event', params: 'param', lattices: 'lattice', ...Object.fromEntries(CONS.map(c => [c, c])) };
-const isMine = tr => S.sel && SEL_OF[tr.group] === S.sel.type && tr.name === S.sel.name;
+const isMine = tr => S.sel && (S.sel.type === 'control' ? tr.group === 'params' && con('controls', S.sel.name).params.includes(tr.name) : SEL_OF[tr.group] === S.sel.type && tr.name === S.sel.name);
 const COMP = ['#ff8f86', '#86c8ff', '#9be08a', '#d9dde2'];
 new ResizeObserver(() => { resizeCanvas(tl); redraw(); }).observe($('#tlbox'));
 

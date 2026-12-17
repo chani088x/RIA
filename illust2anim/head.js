@@ -46,22 +46,21 @@ function head(p, box, base = '머리') {
   };
   // get: [옆, 위]마다의 값을 주는 함수를 키에 넣을 값들로 바꾼다. null이면 넣지 않는다
   const fill = (anim, times, get) => { const ops = list.flatMap(({ f, prop, ...who }) => { const v = get(f); return v ? [{ op: 'keys', anim, ...who, [prop]: v.map((q, i) => [times[i], ...q]) }] : []; }); if (ops.length) p.edit(ops); };
-  // 파라미터 각도X와 각도Y(-1~1), 그리고 비스듬히 볼 때의 보정 넷을 만든다. free(v): 옆으로 v만큼 돌리라고 할 때 실제로 도는 양
-  const five = [-1, -.5, 0, .5, 1], param = anim => { fill(anim, [0, .5, 1, 1.5, 2], f => five.map(v => f([v, 0]))); p.edit([{ op: 'addParam', anim }]); }; // 좌우로만 돌리는 파라미터 하나
-  const params = (free = v => v) => {
-    for (const [anim, way] of [['각도X', v => [free(v), 0]], ['각도Y', v => [0, v]]]) fill(anim, [0, .5, 1, 1.5, 2], f => five.map(v => f(way(v))));
-    p.edit(['각도X', '각도Y'].map(anim => ({ op: 'addParam', anim })));
+  // 파라미터 둘(좌우와 위아래, -1~1), 그리고 비스듬히 볼 때의 보정 넷을 만든다. free(v): 옆으로 v만큼 돌리라고 할 때 실제로 도는 양
+  const five = [-1, -.5, 0, .5, 1], params = (free = v => v, [X, Y] = ['각도X', '각도Y'], what = '고개') => {
+    for (const [anim, way] of [[X, v => [free(v), 0]], [Y, v => [0, v]]]) fill(anim, [0, .5, 1, 1.5, 2], f => five.map(v => f(way(v))));
+    p.edit([X, Y].map(anim => ({ op: 'addParam', anim })));
     for (const x of [-1, 1]) for (const y of [-1, 1]) { // 옆으로 돌린 것과 위로 돌린 것을 더하기만 하면 비스듬히 돌린 얼굴과 조금 다르다. 그 차이를 둘이 함께 움직인 만큼 더한다
-      const name = `고개 보정 ${x < 0 ? '왼쪽' : '오른쪽'} ${y < 0 ? '아래' : '위'}`; p.edit([{ op: 'corner', at: { 각도X: x, 각도Y: y }, name }]);
+      const name = `${what} 보정 ${x < 0 ? '왼쪽' : '오른쪽'} ${y < 0 ? '아래' : '위'}`; p.edit([{ op: 'corner', at: { [X]: x, [Y]: y }, name }]);
       fill(name, [0], f => { const [both, side, tall] = [[free(x), y], [free(x), 0], [0, y]].map(f), v = both.map((q, i) => r2(q - side[i] - tall[i])); return v.some(q => Math.abs(q) > .3) && [v]; });
     }
   };
-  const api = { ride, lift, bend, params, param, form, flat, turned }; return api;
+  const api = { ride, lift, bend, params, form, flat, turned }; return api;
 }
 
-// 고개의 움직임을 넣는다. keys: [[초, [옆 -1~1, 위 -1~1, 몸 -1~1(없어도 된다)]], ...]. 동작에는 파라미터의 값만 들어가고 모양은 실행할 때 더해진다
+// 고개의 움직임을 넣는다. keys: [[초, [옆 -1~1, 위 -1~1, 몸 옆, 몸 위(몸은 없어도 된다)]], ...]. 동작에는 파라미터의 값만 들어가고 모양은 실행할 때 더해진다
 function look(p, anim, keys, { curve = '선형' } = {}) {
-  const names = ['각도X', '각도Y', ...(keys[0][1].length > 2 ? ['몸각도X'] : [])]; for (const n of names) if (!p.doc.anims[n]) throw new Error(`'${n}'이(가) 없습니다. 설계도의 '얼굴'이 있는 그림만 고개를 돌릴 수 있습니다`);
+  const names = ['각도X', '각도Y', '몸각도X', '몸각도Y'].slice(0, keys[0][1].length); for (const n of names) if (!p.doc.anims[n]) throw new Error(`'${n}'이(가) 없습니다. 설계도의 '얼굴'이 있는 그림만 고개를 돌릴 수 있습니다`);
   p.edit([...names.filter(n => !p.doc.params.some(q => q.anim === n)).map(n => ({ op: 'addParam', anim: n })), ...names.map((n, i) => ({ op: 'keys', anim, param: n, value: keys.map(([t, way]) => [t, clamp(way[i], -1, 1)]), curve }))]); // 예전에 만든 프로젝트에는 파라미터가 없다
 }
 module.exports = { measure, volume, head, look };

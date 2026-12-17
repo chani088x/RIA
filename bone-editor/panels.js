@@ -16,7 +16,7 @@ const choose = (label, value, options, set) => field(label, h('select', { onchan
   options.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === (value ?? '') }, t); })), true);
 const slider = (label, value, min, max, step, set) => field(label, h('input', { type: 'range', min, max, step, value, oninput() { set(+this.value); redraw(); } }), true);
 
-const openState = { tree: true, order: false, con: true, skin: true, image: true, layer: true, param: true, lattice: true };
+const openState = { tree: true, order: false, con: true, skin: true, image: true, layer: true, param: true, control: true, lattice: true };
 const section = (key, title, ...kids) => h('details', { open: openState[key], ontoggle() { openState[key] = this.open; } }, h('summary', {}, title), kids);
 const isSel = (type, name) => S.sel?.type === type && S.sel.name === name || type === 'slot' && S.more.has(name);
 // 목록에서 슬롯 고르기. Ctrl은 하나씩, Shift는 사이를 전부. list는 보이는 차례대로의 이름들.
@@ -63,6 +63,8 @@ function renderTree() {
       S.skin !== 'default' && h('p', { className: 'note' }, '이 스킨에서 슬롯의 이미지를 바꾸면 이 스킨에만 적용됩니다. 메시와 가중치는 기본 스킨과 같이 씁니다.'),
       h('div', { className: 'btns' }, btn('스킨 추가', () => { const n = uniq('스킨', namesOf('skin')); d.skins[n] = {}; S.skin = n; commit(); }))),
     (d.params.length > 0 || !setup) && section('param', `파라미터 ${d.params.length}개`, paramList()),
+    d.controls.length > 0 && section('control', `컨트롤러 ${d.controls.length}개`, d.controls.filter(c => hit(c.name)).map(c => h('div', { className: 'row' },
+      btn(c.name, () => select({ type: 'control', name: c.name }), { className: 'pick', ariaPressed: isSel('control', c.name) }), h('small', {}, c.params.filter(Boolean).join(', '))))),
     section('tree', '본과 슬롯', S.hide.size > 0 && h('div', { className: 'btns' }, btn(`숨긴 슬롯 ${S.hide.size}개 모두 보이기`, () => { S.hide.clear(); refresh(); })), out.length ? out : h('p', { className: 'note' }, q ? `'${S.find}'이(가) 들어간 이름이 없습니다` : '아직 본이 없습니다')),
     !setup && others.length > 0 && section('layer', '겹쳐 재생', h('p', { className: 'note' }, '체크한 애니메이션을 지금 것 위에 겹쳐 재생합니다. 키가 있는 값만 덮습니다. 눈 깜빡임이나 표정에 씁니다.'),
       others.map(n => h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: S.layers.includes(n), onchange() { S.layers = others.filter(o => o === n ? this.checked : S.layers.includes(o)); if (S.player) playLayers(); refresh(); } }), n))),
@@ -84,7 +86,7 @@ function renderProps() {
   const { type, name } = S.sel || {};
   if (!type) return [h('p', { className: 'note' }, S.mode === 'setup' ? '본이나 이미지를 누르면 여기서 값을 고칠 수 있습니다.' : '캐릭터를 눌러 본을 고른 뒤 끌면 지금 시간에 키가 들어갑니다.')];
   if (S.more.size) return manyProps(picked());
-  return type === 'bone' ? boneProps(name) : type === 'slot' ? slotProps(name) : type === 'event' ? eventProps(name) : type === 'param' ? paramProps(name) : type === 'lattice' ? latticeProps(name) : conProps(type, name);
+  return type === 'bone' ? boneProps(name) : type === 'slot' ? slotProps(name) : type === 'event' ? eventProps(name) : type === 'param' ? paramProps(name) : type === 'control' ? controlProps(name) : type === 'lattice' ? latticeProps(name) : conProps(type, name);
 }
 function transformFields(v, set) {
   return [num('X', v.x, n => set('translate', { x: n })), num('Y', v.y, n => set('translate', { y: n })), num('각도', v.rot, n => set('rotate', { rot: n })), h('span'),
@@ -199,7 +201,9 @@ function paramProps(name) {
     h('h2', {}, '파라미터'),
     h('p', { className: 'note' }, `모양 '${p.anim}'의 처음이 최소, 끝이 최대입니다. 원래 값일 때의 모양은 원래 그림과 같아야 합니다.`),
     h('div', { className: 'grid' }, text('이름', name, n => rename('param', name, n)), num('최소', p.min, n => range('min', n), .1), num('최대', p.max, n => range('max', n), .1), num('원래 값', p.value[0], n => range('value', [n]), .1)),
-    h('div', { className: 'btns' }, btn('모양 고치기', () => openShape(p.anim)), btn('파라미터 삭제', () => { remove('param', name); fixRefs(); commit(); }, { title: '모양 애니메이션은 남습니다' })),
+    h('div', { className: 'btns' }, btn('모양 고치기', () => openShape(p.anim)), btn('컨트롤러 만들기', () => { // 보고 있는 화면의 가운데에 둔다
+      const b = S.doc.bones[0].name, [x, y] = apply(inv(setupWorld(S.doc)[b]), S.view.x, S.view.y); S.showBones = true; added('control', E.createControl([name, null], { bone: b, x, y }).name);
+    }, { title: '화면에서 끌어 이 값을 움직이는 손잡이' }), btn('파라미터 삭제', () => { remove('param', name); fixRefs(); commit(); }, { title: '모양 애니메이션은 남습니다' })),
     (others.length > 0 || S.doc.corners.length > 0) && [h('h2', {}, '대각선 보정'), h('p', { className: 'note' }, '두 값을 함께 움직였을 때만 더해지는 모양입니다. 두 막대를 비스듬한 자리까지 옮긴 뒤 짝을 고르세요.'),
       S.doc.corners.filter(c => name in c.at).map(c => h('div', { className: 'row' }, btn(c.anim, () => openShape(c.anim), { className: 'pick', ariaPressed: S.anim === c.anim, title: Object.entries(c.at).map(([n, v]) => `${n} ${+v.toFixed(2)}`).join(', ') }), btn('삭제', () => { remove('anim', c.anim); fixRefs(); commit(); }, { className: 'mini' }))),
       !setup && others.length > 0 && h('div', { className: 'grid' }, choose('더하기', '', [['', '짝이 될 파라미터 고르기…'], ...others], n => {
@@ -208,6 +212,19 @@ function paramProps(name) {
         if ([name, n].some(k => at[k] === con('params', k).value[0])) return toast('두 값을 모두 원래 값이 아닌 자리로 옮긴 뒤 고르세요');
         openShape(E.createCorner(at)); S.t = 0; toast('지금 자리에서 본과 정점을 끌어 어긋난 곳을 맞추세요');
       }))],
+  ];
+}
+function controlProps(name) {
+  const c = con('controls', name), setup = S.mode === 'setup', set = k => v => E.setControl(name, { [k]: v });
+  const param = k => choose(['가로', '세로'][k], c.params[k], [['', '없음'], ...namesOf('param').filter(n => n !== c.params[1 - k])], n => set('params')(c.params.map((o, i) => i === k ? n || null : o)));
+  return [
+    h('h2', {}, setup ? '컨트롤러' : `컨트롤러 ${name}`),
+    h('p', { className: 'note' }, setup ? '화면의 손잡이를 끌면 자리가 옮겨지고, 고른 본을 따라다닙니다. 값은 애니메이션 모드에서 끕니다.' : shaping() ? '모양을 고치는 중에는 미리 보기만 하고 키는 들어가지 않습니다.' : '화면의 손잡이를 끌면 지금 시간에 값의 키가 들어갑니다.'),
+    h('div', { className: 'grid' }, setup && [text('이름', name, n => rename('control', name, n)), param(0), param(1), num('크기', c.size, set('size')), choose('본', c.bone, namesOf('bone'), b => { // 화면에서 제자리에 있게 새 본의 기준으로 바꾼다
+      const w = setupWorld(S.doc), [x, y] = apply(inv(w[b]), ...apply(w[c.bone], c.x, c.y)), k = n => Math.hypot(w[n][0], w[n][1]); E.setControl(name, { bone: b, x, y, size: c.size * k(c.bone) / k(b) });
+    })]),
+    !setup && c.params.filter(Boolean).map(n => paramSlider(con('params', n))),
+    setup && h('div', { className: 'btns' }, btn('컨트롤러 삭제', () => { remove('control', name); commit(); }, { title: '파라미터는 남습니다' })),
   ];
 }
 const softDrag = () => [h('div', { className: 'grid' }, slider('같이 끌기', S.soft, 0, 400, 5, v => { S.soft = v; })), h('p', { className: 'note' }, '고른 점에서 원 안에 있는 점들이 부드럽게 따라옵니다. 점을 여럿 고르고 Alt를 누른 채 끌면 키우거나 줄이고, Ctrl을 누르면 돌립니다.')];

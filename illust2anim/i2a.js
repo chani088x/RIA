@@ -15,8 +15,10 @@ const HELP = `부위별로 나눈 그림에 본을 심어 움직이게 하기(�
                                         설계도.json이 있으면 거기 적힌 대로 심습니다(처음에는 도구가 써 줍니다)
         --keep             본과 애니메이션은 두고 그림만 바꿉니다
 
-  손질(필수): 자동으로 만든 것은 초벌입니다. 확인-본.png를 보고 폴더의 설계도.json에서 틀린 줄을 고친 뒤 rig로 다시 만듭니다
-              설계도로 안 되는 고침은 다듬기.js에 적습니다. parts와 rig가 매번 이어서 실행합니다
+  순서: 0 배경과 캐릭터 나누기 → 1 자세와 움직임 범위 → 2 레이어 분할 → 3 본과 컨트롤러 → 4 얼굴 → 5 동작 → 6 흔들림 → 7 영상 → 8 합치기, 내보내기
+        1에서 정한 것은 설계도.json의 "범위"에 적습니다. 레이어를 나누기 전에 그 파일만 먼저 만들어 두어도 됩니다
+  손질(필수): 자동으로 만든 것은 초벌입니다. 단계마다 확인-*.png를 열어 보고, 폴더의 설계도.json에서 틀린 줄을 고친 뒤 rig로 다시 만듭니다
+              본 것은 설계도.json의 "검토"에 단계별로 적습니다. 설계도로 안 되는 고침은 다듬기.js에 적습니다. parts와 rig가 매번 이어서 실행합니다
   결과(같은 폴더): <폴더 이름>.bones.json(뼈대 에디터로 엽니다), layers.psd, 확인-*.png, 대기.mp4. 입-다문.png, 입-조금.png, 입-크게.png를 같이 넣으면 입이 움직이고 말하기.mp4도 생깁니다
   레이어 이름: ${Object.keys(TAGS).join(', ')} (좌우가 있으면 앞에 '왼', '오른'. 캐릭터 기준)
                다른 이름도 됩니다. 어디에 붙어 어떻게 움직일지 짐작해서 설계도.json에 적습니다`;
@@ -55,10 +57,23 @@ function partsOf(psdFile) {
   }) };
 }
 
+// 단계마다 사람(에이전트)이 열어 볼 것. 검토에 적지 않은 단계가 남아 있으면 초벌이다
+const REVIEW = {
+  '1 범위': ['원본과 설계도.json의 부위, 범위', '움직일 것이 빠지지 않았는지, 범위가 그린 자세에 맞는지'],
+  '2 레이어': ['확인-레이어.png, 확인-범위.png', '다시 겹친 그림이 원본과 같은지, 범위 끝까지 돌려도 관절 속이 비지 않는지'],
+  '3 본': ['확인-본.png', '본의 축이 관절에 있는지, 손과 발이 붙어 있는지'],
+  '4 얼굴': ['확인-십자선.png, 확인-고개-비스듬.png, 확인-시선.png, 확인-몸.png, 확인-눈.png, 확인-입.png', '컨트롤러를 아홉 방향으로 끌어도 원래 얼굴인지, 앞에 있는 것이 많이 가서 입체로 보이는지'],
+  '5 동작': ['확인-대기.png', '흔들림을 끈 동작이 그린 자세를 지키는지, 크기가 알맞은지'],
+  '6 흔들림': ['대기.mp4', '머리카락과 천이 몸보다 늦게 따라오는지, 뚫고 들어가지 않는지'],
+  '7 영상': ['대기.mp4, 말하기.mp4', '처음부터 끝까지: 튀는 곳, 떨어지는 곳, 멈춰 있는 것'],
+};
+const stepsOf = doc => Object.keys(REVIEW).filter(s => s === '4 얼굴' ? doc.params.length : s === '6 흔들림' ? doc.physics.length : true); // 얼굴이나 흔들리는 것이 없는 그림에는 없는 단계다
+const todo = (검토, steps) => typeof 검토 === 'string' ? (검토 ? [] : steps) : steps.filter(s => !검토?.[s]);
+
 // 설계도: 부위마다 한 줄이라 에이전트가 한 줄씩 고치기 쉽다
 const readPlan = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`설계도.json을 읽지 못했습니다: ${e.message}`); } };
-const writePlan = (file, { 읽는법, 검토 = '', 부위, ...more }) => fs.writeFileSync(file, `{\n  "읽는법": ${JSON.stringify(GUIDE)},\n  "검토": ${JSON.stringify(검토)},\n${Object.entries(more).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join('')}  "부위": {\n${Object.entries(부위).map(([n, e]) => `    ${JSON.stringify(n)}: ${JSON.stringify(e)}`).join(',\n')}\n  }\n}\n`);
-const GUIDE = `붙은곳: 부위나 본의 이름, null은 바닥. 본: 그림의 픽셀 자리(왼쪽 위가 0), 첫 점이 축. 본을 지우면 다시 찾고, 줄을 지우면 그 부위를 다시 짐작한다. 세기: 1이 보통. 깊이: 고개를 돌릴 때 앞뒤로 얼마나 떨어져 보이는지(얼굴 폭이 1. 얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤에 뜬 것 -0.15). 적지 않으면 붙은 곳을 그대로 따라간다. 움직임: ${Object.entries(KINDS).map(([k, v]) => `${k}=${v}`).join(' / ')}. 검토: 그림을 보고 무엇을 고쳤는지 적는다. 비어 있으면 초벌이다. 얼굴: 고개를 돌리는 기준이 되는 십자선. 눈선=두 눈꼬리, 중심선=미간, 코, 입, 턱 끝, 머리=눈높이에서 머리의 양 끝(묶은 머리는 빼고), 각도=좌우와 위아래로 끝까지 돌리는 각도`;
+const writePlan = (file, { 읽는법, 검토 = '', 부위, ...more }) => fs.writeFileSync(file, `{\n  "읽는법": ${JSON.stringify(GUIDE)},\n  "검토": ${typeof 검토 === 'string' ? JSON.stringify(검토) : `{\n${Object.entries(검토).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`},\n${Object.entries(more).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},\n`).join('')}  "부위": {\n${Object.entries(부위).map(([n, e]) => `    ${JSON.stringify(n)}: ${JSON.stringify(e)}`).join(',\n')}\n  }\n}\n`);
+const GUIDE = `붙은곳: 부위나 본의 이름, null은 바닥. 본: 그림의 픽셀 자리(왼쪽 위가 0), 첫 점이 축. 본을 지우면 다시 찾고, 줄을 지우면 그 부위를 다시 짐작한다. 세기: 1이 보통. 깊이: 고개를 돌릴 때 앞뒤로 얼마나 떨어져 보이는지(얼굴 폭이 1. 얼굴 가운데 0.5, 윤곽 0.3, 머리 뒤에 뜬 것 -0.15). 적지 않으면 붙은 곳을 그대로 따라간다. 움직임: ${Object.entries(KINDS).map(([k, v]) => `${k}=${v}`).join(' / ')}. 짚은곳: 팔에만 쓴다. 손이 닿아 있는 부위나 본의 이름(허리에 얹은 손이면 골반, 바닥이나 벽이면 null). 몸이 움직여도 손이 그 자리에 붙어 있다. 범위: 부위마다 [최소 각도, 최대 각도, 이동 px(없어도 된다)]. 그린 자세가 0이고 +는 화면에서 시계 반대 방향이다. 넘으면 검사가 알려 줄 뿐 멈추지는 않는다. 검토: 단계마다 무엇을 보고 무엇을 고쳤는지 적는다. 비어 있는 단계가 있으면 초벌이다. 앞 단계를 고치면 그 뒤는 비우고 다시 본다. 얼굴: 고개를 돌리는 기준이 되는 십자선. 눈선=두 눈꼬리, 중심선=미간, 코, 입, 턱 끝, 머리=눈높이에서 머리의 양 끝(묶은 머리는 빼고), 각도=좌우와 위아래로 끝까지 돌리는 각도`;
 
 // 설계도의 십자선을 그림 위에 긋는다: 하늘색은 눈선과 머리의 폭, 빨강은 중심선. 동그라미는 적힌 점이다
 function crossShot(p, { 눈선, 중심선, 머리 }, box, W, H) {
@@ -68,11 +83,25 @@ function crossShot(p, { 눈선, 중심선, 머리 }, box, W, H) {
   return im;
 }
 
-// 좌우와 위아래를 함께 돌린 얼굴: 위 줄은 위를, 아래 줄은 아래를 본다. 가운데가 원본이다
-function slanted(p, box) {
-  const rows = [1, 0, -1].map(y => [-1, 0, 1].map(x => p.render({ size: 500, box, background: [.78, .8, .83, 1], params: { 각도X: x, 각도Y: y } }).im)), { w, h } = rows[0][0], W = w * 3 + 8, im = { w: W, h: h * 3 + 8, rgba: new Uint8ClampedArray(W * (h * 3 + 8) * 4) };
+// 같은 크기의 그림들을 바둑판으로 붙인다
+function tile(rows) {
+  const { w, h } = rows[0][0], n = Math.max(...rows.map(r => r.length)), W = (w + 4) * n - 4, H = (h + 4) * rows.length - 4, im = { w: W, h: H, rgba: new Uint8ClampedArray(W * H * 4) };
   rows.forEach((row, r) => row.forEach((o, c) => { for (let y = 0; y < h; y++) im.rgba.set(o.rgba.subarray(y * w * 4, (y + 1) * w * 4), ((r * (h + 4) + y) * W + c * (w + 4)) * 4); }));
   return im;
+}
+// 컨트롤러를 아홉 방향으로 끈 모습: 위 줄은 위로, 아래 줄은 아래로. 가운데가 원본이다
+const nine = (p, box, [X, Y]) => tile([1, 0, -1].map(y => [-1, 0, 1].map(x => p.render({ size: 500, box, background: [.78, .8, .83, 1], params: { [X]: x, [Y]: y } }).im)));
+// 원본, 다시 겹친 것, 둘이 다른 곳(빨강)을 나란히. 원본이 없거나 PNG가 아니면 null
+function overlaid(p, dir, W, H) {
+  const file = fs.readdirSync(dir).find(f => /^(원본|original|source)\.png$/i.test(f)); if (!file) return null;
+  const { decodePng } = require(path.join(BONE, 'raster.js')), src = decodePng(fs.readFileSync(path.join(dir, file))), shot = o => p.render({ size: 900, box: [-W / 2, 0, W / 2, H], ...o }).im, made = shot({ background: [1, 1, 1, 1] }), { w, h } = made, on = shot({}).rgba, was = { w, h, rgba: new Uint8ClampedArray(w * h * 4) }, off = { w, h, rgba: new Uint8ClampedArray(w * h * 4) };
+  const at = (x, y) => { const j = (Math.min(src.h - 1, Math.max(0, Math.floor((y + .5) * src.h / h))) * src.w + Math.min(src.w - 1, Math.max(0, Math.floor((x + .5) * src.w / w)))) * 4, a = src.rgba[j + 3] / 255; return [0, 1, 2].map(k => src.rgba[j + k] * a + 255 * (1 - a)); };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, c = at(x, y); let d = on[i + 3] > 128 ? 999 : 0;
+    for (const [dx, dy] of d ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]] : []) d = Math.min(d, at(x + dx, y + dy).reduce((n, v, k) => n + Math.abs(v - made.rgba[i + k]), 0)); // 한두 점 어긋난 테두리는 넘어간다
+    was.rgba.set([...c, 255], i); off.rgba.set(d > 120 ? [230, 30, 50, 255] : [...[0, 1, 2].map(k => 190 + made.rgba[i + k] / 4), 255], i);
+  }
+  return tile([[was, made, off]]);
 }
 
 function build(dir, { keep } = {}) {
@@ -85,17 +114,22 @@ function build(dir, { keep } = {}) {
   let p;
   if (kept) { p = Project.open(file); console.log(p.add([psd]).join('\n')); }
   else { p = new Project(); p.add([psd]); console.log(rig(p, parts.filter(q => p.doc.images[q.name]), [W, H], { plan }).join('\n'));
-    if (plan) { writePlan(sheet, plan); const no = n => p.doc.bones.findIndex(b => [`${n} 본`, `${n} 본1`, `${n} 본1-1`].includes(b.name)); // 확인-본.png에는 본의 번호만 나온다
+    if (plan) { if (typeof plan.검토 !== 'string' || !plan.검토) plan.검토 = { ...Object.fromEntries(stepsOf(p.doc).map(s => [s, ''])), ...(plan.검토 || {}) }; writePlan(sheet, plan); const no = n => p.doc.bones.findIndex(b => [`${n} 본`, `${n} 본1`, `${n} 본1-1`].includes(b.name)); // 확인-본.png에는 본의 번호만 나온다
       console.log(`설계도: ${sheet}\n${Object.entries(plan.부위).map(([n, e]) => `  ${no(n) < 0 ? '-' : no(n)}\t${n} → ${e.붙은곳 ?? '바닥'}, ${e.움직임}`).join('\n')}`); } }
   p.save(file);
   // 여기까지는 초벌이다. 이 그림에만 맞는 손질은 폴더의 다듬기.js에 두고, 다시 만들 때마다 이어서 실행한다(--keep은 손질한 본을 그대로 두므로 빼고)
   if (tuned && !kept) { console.log('손질: 다듬기.js'); if (run(process.execPath, [path.resolve(touch), path.resolve(file), BONE])) fail('다듬기.js를 끝까지 실행하지 못했습니다. 프로젝트는 손질하기 전의 초벌입니다'); p = Project.open(file); }
   { const of = s => p.doc.skins.default[s.name]?.[s.att], count = p.doc.slots.map(s => [s.name, of(s)]).filter(([, a]) => a && !a.clip).map(([n, a]) => [n, a.uvs ? a.uvs.length / 2 : 4]).sort((a, b) => b[1] - a[1]); // 게임에 넣을 때는 꼭짓점과 클리핑이 곧 비용이다
     console.log(`통계: 그림 ${count.length}장, 꼭짓점 ${count.reduce((n, c) => n + c[1], 0)}개(많은 순: ${count.slice(0, 4).map(c => c.join(' ')).join(', ')}), 클리핑 ${p.doc.slots.filter(s => Object.values(p.doc.skins.default[s.name] || {}).some(a => a.clip)).length}개, 본 ${p.doc.bones.length}개`); }
-  const bad = require('./check.js').check(p.doc, '대기', { alpha: n => p.alpha(n), plan }); console.log(bad.length ? `움직임 검사에서 걸린 것:\n  ${bad.join('\n  ')}` : '움직임 검사 통과');
+  { const { stages, report } = require('./check.js'); console.log(report(stages(p.doc, '대기', { alpha: n => p.alpha(n), plan }))); }
   // 에이전트와 사람이 눈으로 볼 것들
+  const steps = stepsOf(p.doc);
   const cli = path.join(BONE, 'cli.js'), anims = Object.keys(p.doc.anims), bg = ['--background', '#c8ccd4', '--overwrite'];
   const render = (out, ...a) => run(process.execPath, [cli, 'render', file, path.join(dir, out), ...a, ...bg], { stdio: 'ignore' });
+  const save = (out, im) => fs.writeFileSync(path.join(dir, out), encodePng(im));
+  if (plan) { const im = overlaid(p, dir, W, H), ends = require('./range.js').extremes(p, plan, 300); if (im) save('확인-레이어.png', im);
+    if (ends.length) { const per = ends.length > 4 ? 2 : 1, rows = []; for (let i = 0; i < ends.length; i += per) rows.push(ends.slice(i, i + per).flatMap(q => q.shots)); save('확인-범위.png', tile(rows)); console.log(`확인-범위.png(한 부위에 석 장: 최소, 그린 자세, 최대): ${ends.map(({ name, v }, i) => `${Math.floor(i / per) + 1}줄${per > 1 ? ['왼쪽', '오른쪽'][i % 2] : ''} ${name} ${v[0]}~${v[1]}도`).join(', ')}`); }
+    if (!Object.keys(plan.범위 || {}).length) console.log('움직임 범위가 없습니다. 원본을 보고 움직일 부위마다 설계도.json의 "범위"에 적어 주세요(예: "범위": { "왼팔": [-10, 15] })'); }
   const f = parts.find(q => q.tag === 'face'), head = f ? [`--box=${[f.box[0] - W / 2 - (f.box[2] - f.box[0]) * .7, H - f.box[3] - (f.box[3] - f.box[1]) * .5, f.box[2] - W / 2 + (f.box[2] - f.box[0]) * .7, H - f.box[1] + (f.box[3] - f.box[1]) * .6].map(Math.round).join(',')}`] : [];
   const { duration } = require(path.join(BONE, 'runtime.js')), quarter = a => [0, 1, 2, 3].map(i => i * duration(p.doc.anims[a]) / 4); // 손질하면 길이와 깜빡이는 때가 달라진다
   const fade = Object.values(p.doc.anims.눈깜빡임?.slots || {}).map(s => s.color).find(Boolean) || [], shut = fade.findIndex(k => k.v[3] < .05), blink = shut > 0 ? [0, fade[shut - 1].t * .34 + fade[shut].t * .66, fade[shut].t + .01] : [0, 1.36, 1.43];
@@ -103,7 +137,9 @@ function build(dir, { keep } = {}) {
   if (anims.includes('대기')) render('확인-대기.png', '--size', '1600', '--anim', '대기', '--times', quarter('대기').join());
   if (anims.includes('눈모양')) render('확인-눈.png', '--size', '1500', '--anim', '눈모양', '--times', '0.1,0.65,1.1', ...head);
   else if (anims.includes('눈깜빡임')) render('확인-눈.png', '--size', '1500', '--anim', '눈깜빡임', '--times', blink.join(), ...head);
-  if (anims.includes('각도X')) { render('확인-고개.png', '--size', '1500', '--anim', '각도X', '--times', '0,1,2', ...head); render('확인-고개-위아래.png', '--size', '1500', '--anim', '각도Y', '--times', '0,1,2', ...head); fs.writeFileSync(path.join(dir, '확인-고개-비스듬.png'), encodePng(slanted(p, head[0]?.slice(6).split(',').map(Number)))); if (plan?.얼굴) fs.writeFileSync(path.join(dir, '확인-십자선.png'), encodePng(crossShot(p, plan.얼굴, head[0].slice(6).split(',').map(Number), W, H))); }
+  if (anims.includes('각도X')) { render('확인-고개.png', '--size', '1500', '--anim', '각도X', '--times', '0,1,2', ...head); render('확인-고개-위아래.png', '--size', '1500', '--anim', '각도Y', '--times', '0,1,2', ...head); const box = head[0]?.slice(6).split(',').map(Number); save('확인-고개-비스듬.png', nine(p, box, ['각도X', '각도Y'])); if (plan?.얼굴) save('확인-십자선.png', crossShot(p, plan.얼굴, box, W, H));
+    const eyes = parts.filter(q => ['eyewhite', 'irides'].includes(q.tag)); if (anims.includes('시선Y') && eyes.length) { const at = i => eyes.map(q => q.box[i]), [l, t, r, b] = [Math.min(...at(0)), Math.min(...at(1)), Math.max(...at(2)), Math.max(...at(3))], m = .12 * (r - l); save('확인-시선.png', nine(p, [l - m - W / 2, H - b - 2 * m, r + m - W / 2, H - t + 3 * m], ['시선X', '시선Y'])); }
+    if (anims.includes('몸각도Y')) { const [x, y] = require(path.join(BONE, 'runtime.js')).setupWorld(p.doc).골반.slice(4), top = H - f.box[1], r = .75 * (top - y); save('확인-몸.png', nine(p, [x - r, y - .5 * r, x + r, top], ['몸각도X', '몸각도Y'])); } }
   else if (anims.includes('둘러보기')) render('확인-고개.png', '--size', '1500', '--anim', '둘러보기', '--times', quarter('둘러보기').slice(1).join(), ...head);
   if (anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '대기.mp4'), '--anim', '대기', '--layers', anims.filter(a => ['눈깜빡임', '둘러보기', '입움직임'].includes(a)).join(','), '--size', '1440', ...bg]);
   const m = parts.find(q => q.name === '입');
@@ -113,7 +149,8 @@ function build(dir, { keep } = {}) {
   if (anims.includes('말하기') && anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '말하기.mp4'), '--anim', '대기', '--layers', ['눈깜빡임', '말하기'].filter(a => anims.includes(a)).join(','), '--size', '1440', '--fps', '60', ...bg]); // 입은 0.1초 만에 벌어진다. 30fps면 사이가 두세 장뿐이라 끊겨 보인다
   for (const a of ['인사', '점프', '갸웃']) if (anims.includes(a)) run(process.execPath, [cli, 'movie', file, path.join(dir, `${a}.mp4`), '--anim', a, '--layers', anims.includes('눈깜빡임') ? '눈깜빡임' : '', '--size', '1440', ...bg]);
   console.log(`\n만든 것: ${file}\n에디터로 열기: node "${cli}" open "${file}"`);
-  if (plan ? !plan.검토 : !tuned) console.log(`\n아직 초벌입니다. 손질은 필수입니다.\n  1. 확인-본.png와 영상을 보고 ${plan ? `${sheet}에서 틀린 줄(붙은곳, 본, 움직임)을 고친 뒤(본의 자리는 확인-본.png의 눈금으로 읽습니다)` : '고칠 곳을 찾아'} i2a rig로 다시 만듭니다\n  2. 설계도로 안 되는 것(표정, 주름, 그림에만 있는 동작)은 ${touch}에 적습니다\n방법: ${path.join(__dirname, 'skill', 'illust2anim', 'SKILL.md')}의 3번`);
+  const left = todo(plan?.검토, steps);
+  if (plan ? left.length : !tuned) console.log(`\n아직 초벌입니다. 손질은 필수입니다.${plan ? `\n  직접 열어 보고, 본 것과 고친 것을 설계도.json의 "검토"에 단계마다 적습니다. 남은 단계:\n${left.map(s => `    ${s}: ${REVIEW[s][0]} → ${REVIEW[s][1]}`).join('\n')}` : ''}\n  1. 확인-본.png와 영상을 보고 ${plan ? `${sheet}에서 틀린 줄(붙은곳, 본, 움직임)을 고친 뒤(본의 자리는 확인-본.png의 눈금으로 읽습니다)` : '고칠 곳을 찾아'} i2a rig로 다시 만듭니다\n  2. 설계도로 안 되는 것(표정, 주름, 그림에만 있는 동작)은 ${touch}에 적습니다\n방법: ${path.join(__dirname, 'skill', 'illust2anim', 'SKILL.md')}의 3~7번`);
 }
 
 async function main() {

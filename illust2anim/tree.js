@@ -2,6 +2,7 @@
 // 자동으로 쓴 설계도는 초벌이다. 에이전트가 그림을 보고 틀린 줄만 고치면 그대로 다시 만든다.
 //   "꼬리": { "붙은곳": "몸", "본": [[420, 610], [300, 560], [180, 350]], "움직임": "휨", "세기": 1.5 }
 //   붙은곳: 다른 부위나 본의 이름(null이면 아무 데도 안 붙음). 본: 그림의 픽셀 자리, 첫 점이 축이다. 본과 세기는 빼도 된다
+//   짚은곳: 팔에만. 본의 끝(손목)을 그 부위나 본에 붙여 둔다(허리에 짚은 손은 '골반', 볼에 댄 손은 '얼굴'). 레이어를 나누기 전에 이것만 적어 두어도 나머지 칸은 채워진다
 'use strict';
 const { touch, pin } = require('./touch.js');
 
@@ -18,11 +19,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mean = list => [0, 1].ma
 // list: 뒤에서 앞으로 그리는 순서의 부위. todo: 설계도가 맡을 부위의 이름. 이미 적힌 줄은 그대로 두고 빠진 줄과 빠진 칸만 채운다
 function draft(list, [W, H], todo, lines, { scene, home = () => undefined, anchor = () => null } = {}) {
   list = list.filter(q => scene || q.name !== '배경'); const T = touch(list, [W, H]), at = n => list.findIndex(q => q.name === n), px = pts => pts.map(([x, y]) => [Math.round(x + W / 2), Math.round(H - y)]), notes = [], unsure = [];
-  const mine = i => todo.has(list[i].name), face = i => FACE.has(list[i].tag), inTree = new Set(list.map((_, i) => i).filter(i => !face(i) && (!mine(i) || lines[list[i].name])));
+  const mine = i => todo.has(list[i].name), face = i => FACE.has(list[i].tag), inTree = new Set(list.map((_, i) => i).filter(i => !face(i) && (!mine(i) || lines[list[i].name]?.붙은곳 !== undefined)));
   const known = new Map(), score = (a, b) => { const k = a * list.length + b; if (known.has(k)) return known.get(k); const p = list[a].name, c = list[b].name, fit = c.startsWith(p) || BELONG.some(([x, y]) => x.test(c) && y.test(p)), soft = guess(p); // '가방뒤끈'은 가방의 것이다
     // 어울리는 짝은 사이에 다른 것이 끼어 있어도 겹친 넓이로 친다(목과 머리 사이의 갈기). 머리카락, 구름, 덩굴은 넓게 겹칠 뿐, 다른 것이 거기 달려 있는 일은 드물다
     const v = (fit ? 4 * T.shared(a, b).length : T.much(a, b) * (/[앞뒷옆]머리|갈기/.test(p) || soft === '떠있음' ? .1 : soft === '휨' ? .3 : 1)) * (side(p) && side(c) && side(p) !== side(c) ? .2 : 1); known.set(k, v); return v; };
-  const floor = Math.min(...list.map(q => q.b)), left = () => list.map((_, i) => i).filter(i => !face(i) && !inTree.has(i)), join = (i, par) => { lines[list[i].name] = { 붙은곳: par }; inTree.add(i); };
+  const floor = Math.min(...list.map(q => q.b)), left = () => list.map((_, i) => i).filter(i => !face(i) && !inTree.has(i)), join = (i, par) => { lines[list[i].name] = { 붙은곳: par, ...lines[list[i].name] }; inTree.add(i); };
   const main = !inTree.size && left().sort((a, b) => (list[b].name === '배경') - (list[a].name === '배경') || TRUNK.test(list[b].name) - TRUNK.test(list[a].name) || T.size[b] - T.size[a])[0];
   if (main !== false && main !== undefined) join(main, null);
   for (const i of left()) { const n = list[i].name, w = wornOn(n) || n.replace(/아래$/, '위'), h = home(list[i]); const on = w !== n && at(w) >= 0; if (on || h !== undefined) join(i, on ? w : h); } // '가방-끈'은 가방에, '왼팔 아래'는 '왼팔 위'에, 사람의 팔다리는 정해진 본에
@@ -39,7 +40,7 @@ function draft(list, [W, H], todo, lines, { scene, home = () => undefined, ancho
     e.움직임 ||= (() => {
       if (q.name === '배경') return '가만히'; const worn = wornOn(q.name) || e.붙은곳 && q.name !== e.붙은곳 && q.name.startsWith(e.붙은곳), part = worn && guess(q.name.slice((wornOn(q.name) || e.붙은곳).length)), known = part || (worn && guess(q.name) === guess(wornOn(q.name) || e.붙은곳) ? undefined : guess(q.name)); // '앞머리비침'은 '비침'만 보고 짐작한다
       if (SHOE.test(q.name)) return q.b < low + .06 * tall ? '가만히' : '고정';
-      if (worn) return known || '고정'; // '왼팔-소매'처럼 입힌 것은 그 부위를 따라간다
+      if (e.짚은곳 !== undefined) return '관절'; if (/손[\s\d]*$/.test(q.name) && lines[e.붙은곳]?.짚은곳 !== undefined) return '고정'; if (worn) return known || '고정'; // '왼팔-소매'처럼 입힌 것은 그 부위를 따라간다
       if (LEG.test(q.name)) return q.b < low + .06 * tall ? (q.h < .12 * tall && q.h < 1.5 * q.w ? '가만히' : '딛기') : list.some((o, k) => k !== i && LEG.test(o.name) && T.much(i, k) && o.b < q.b && o.b < low + .06 * tall && o.h < .15 * tall) ? '딛기' : '관절'; // 작은 발은 땅에 두고, 다리는 땅을 딛는다
       if (root && !scene && known !== '떠있음') return live ? '숨' : '가만히';
       if (['휨', '늘어짐'].includes(known) && over > .8 && q.w > 1.2 * q.h) return '고정'; // 몸에 두른 띠
@@ -66,6 +67,7 @@ function draft(list, [W, H], todo, lines, { scene, home = () => undefined, ancho
     else if (e.움직임 === '늘어짐') { const ends = cells.slice().sort((a, b) => a[0] - b[0]), n = Math.ceil(ends.length * .04), flat = q.w > .5 * q.h; e.본 = flat ? [mean(ends.slice(0, n)), mean(ends.slice(-n))] : [head, foot]; }
     else if (['떠있음', '깜빡임'].includes(e.움직임)) e.본 = [c, [c[0] + .25 * q.w, c[1]]];
     else if (e.움직임 === '휨') { let fat = false; const from = /커튼|깃발/.test(q.name) && q.h > q.w ? head : p, pts = T.walk(i, from, (len, w) => { fat = w > .5 * len; return clamp(Math.round(len / (1.2 * w)), 2, 5); }); e.본 = pts; if (fat && e.줄 === undefined && Math.abs(from[1] - q.t) < .25 * q.h) e.줄 = clamp(Math.round(q.w / (.45 * q.h)), 2, 5); }
+    else if (e.짚은곳 !== undefined && at(`${q.name}-손`) >= 0) { const h = at(`${q.name}-손`), wrist = T.shared(i, h); e.본 = [p, wrist.length ? mean(wrist) : [list[h].cx, list[h].cy]]; } // 짚은 팔의 끝은 손목이다
     else { const far = [2 * c[0] - p[0], 2 * c[1] - p[1]]; e.본 = [p, Math.hypot(far[0] - p[0], far[1] - p[1]) > .2 * Math.max(q.w, q.h) ? far : T.walk(i, p, 1)[1]]; }
     e.본 = px(e.본);
   }
@@ -87,12 +89,14 @@ function grow(p, list, [W, H], lines, B, { scene, L = 4, drape, scale } = {}) {
   const open = new Set(), one = name => {
     if (name in depth) return; const e = lines[name], q = part(name); if (!q) return; if (open.has(name)) fail(`${[...open, name].join(' → ')}: 서로에게 붙어 있습니다`); open.add(name);
     if (!KINDS[e.움직임]) fail(`${name}의 움직임 '${e.움직임}'을(를) 모릅니다. 쓸 수 있는 것: ${Object.keys(KINDS).join(', ')}`);
-    if (e.붙은곳 && lines[e.붙은곳]) one(e.붙은곳); depth[name] = (depth[e.붙은곳] ?? 0) + 1; open.delete(name);
-    const k = e.움직임, pts = (e.본 || []).map(un), [a, b] = pts, power = e.세기 ?? 1, late = scene ? .3 * (q.cx / W + .5) + .03 * depth[name] : .12 + .06 * depth[name], len = pts.slice(1).reduce((s, v, i) => s + Math.hypot(v[0] - pts[i][0], v[1] - pts[i][1]), 0);
+    for (const to of [e.붙은곳, e.짚은곳]) if (to && lines[to]) one(to); depth[name] = (depth[e.붙은곳] ?? 0) + 1; open.delete(name);
+    const k = e.움직임, held = e.짚은곳 !== undefined, pts = (e.본 || []).map(un), [a, b] = pts, power = e.세기 ?? 1, late = scene ? .3 * (q.cx / W + .5) + .03 * depth[name] : .12 + .06 * depth[name], len = pts.slice(1).reduce((s, v, i) => s + Math.hypot(v[0] - pts[i][0], v[1] - pts[i][1]), 0);
     if (!['가만히', '고정'].includes(k) && !(pts.length > 1 && pts.flat().every(Number.isFinite))) fail(`${name}의 본은 [[x, y], [x, y]]처럼 점이 둘 이상이어야 합니다`);
     if (a && (a[0] < q.l - .1 * W || a[0] > q.r + .1 * W || a[1] < q.b - .1 * H || a[1] > q.t + .1 * H)) fail(`${name}의 본이 그림에서 너무 멉니다(그림은 ${[q.l + W / 2, H - q.t, q.r + W / 2, H - q.b].map(Math.round).join(', ')})`);
+    if (held && (k !== '관절' || /손[\s\d]*$/.test(name))) fail(`${name}의 짚은곳은 움직임이 '관절'인 팔에만 적습니다. 손을 따로 나눈 그림이면 손이 아니라 팔에 적고, 손은 '고정'으로 둡니다`);
     const stay = to => { p.edit([{ op: 'slotBone', slots: name, bone: to }]); bones[name] = []; }, on = a && holder(e.붙은곳, k === '딛기' ? b : a), base = `${name} 본`;
-    if (k === '가만히') return stay('root'); if (k === '고정') { // 휘는 그림 위에 넓게 얹힌 것(무늬, 윤기)은 밑그림과 똑같이 휜다. 작은 것(단추, 핀)은 휘지 않고 자리만 따라간다
+    if (k === '가만히') return stay('root'); if (['고정', '관절'].includes(k) && lines[e.붙은곳]?.짚은곳 !== undefined && /손[\s\d]*$/.test(name)) return stay(`${e.붙은곳} 본-target`); // 짚은 손은 팔이 아니라 짚은 자리를 따라간다
+    if (k === '고정') { // 휘는 그림 위에 넓게 얹힌 것(무늬, 윤기)은 밑그림과 똑같이 휜다. 작은 것(단추, 핀)은 휘지 않고 자리만 따라간다
       const s = e.붙은곳 && slot(e.붙은곳), g = s && p.doc.skins.default[s.name]?.[s.att], under = part(e.붙은곳); stay(holder(e.붙은곳, [q.cx, q.cy])); if (!g?.weights || !g.tris || q.w * q.h < .15 * under.w * under.h) return;
       p.edit([{ op: 'mesh', slots: name, gap: r1(Math.max(q.w, q.h) / 16) }]); const w = B.setupWorld(p.doc), base = B.worldVerts(p.doc, w, w, s, g), me = slot(name), a = p.doc.skins.default[name][me.att], v = B.worldVerts(p.doc, w, w, me, a), W = Object.fromEntries(Object.keys(g.weights).map(n => [n, Array(v.length / 2).fill(0)]));
       for (let i = 0; i < v.length / 2; i++) { const { ids, w } = pin(base, g.tris, [v[i * 2], v[i * 2 + 1]]), all = w.map(v => Math.max(0, v)), sum = all[0] + all[1] + all[2]; for (const n in W) W[n][i] = ids.reduce((t, k, j) => t + g.weights[n][k] * all[j] / sum, 0); }
@@ -111,11 +115,12 @@ function grow(p, list, [W, H], lines, B, { scene, L = 4, drape, scale } = {}) {
     }
     const ops = [{ op: 'bone', name: base, parent: k === '딛기' ? 'root' : on, from: a, to: pts.at(-1) }, { op: 'slotBone', slots: name, bone: base }];
     if (k === '딛기') ops.push({ op: 'ik', bone: base, count: 1 }, { op: 'reparent', name: `${base}-target`, parent: on }); // 위 끝을 붙은 곳에 단 목표가 끌고 다닌다: 발은 제자리, 그림은 휘지 않는다
+    if (held) ops.push({ op: 'ik', bone: base, count: /팔(?!걸이|찌)|앞다리/.test(e.붙은곳) && bones[e.붙은곳]?.length === 1 ? 2 : 1 }, { op: 'reparent', name: `${base}-target`, parent: holder(e.짚은곳, pts.at(-1)) }); // 손은 짚은 자리에, 어깨는 몸에 붙어 있다. 위팔과 아래팔을 나눈 그림은 팔꿈치가 굽는다
     if (k === '매달림') ops.push({ op: 'physics', bone: base, inertia: .6, strength: 60, damping: .15 });
     p.edit(ops); bones[name] = [base]; const m = B.setupWorld(p.doc)[p.doc.bones.find(v => v.name === base).parent] || [1, 0, 0, 1], det = m[0] * m[3] - m[1] * m[2], local = (x, y) => [r2((x * m[3] - y * m[2]) / det), r2((y * m[0] - x * m[1]) / det)]; // 화면에서의 이동을 부모 본의 좌표로
     const drift = (dx, dy, turns) => { const x = ripple(dx, late + .25, turns); return keys(base, 'translate', ripple(dy, late, turns).map(([t, y], i) => [t, ...local(x[i][1], y)])); };
     if (k === '숨') idle.push(drift(0, .007 * S * power), keys(base, 'rotate', ripple(.8 * power, late + .12)));
-    if (k === '관절') idle.push(keys(base, 'rotate', ripple(power * turn(len, .014, .8, 4), late)));
+    if (k === '관절' && !held) idle.push(keys(base, 'rotate', ripple(power * turn(len, .014, .8, 4), late)));
     if (k === '매달림') idle.push(keys(base, 'rotate', ripple(power * turn(len, .012, 1.2, 5), late, scene ? 2 : 1)));
     if (k === '떠있음') idle.push(scene ? drift(.016 * S * power, .005 * S * power) : drift(.003 * S * power, .01 * S * power));
     if (k === '깜빡임') { const t = [0, 1.3, 1.39, 1.47, 1.6, 3], shut = [0, 0, 1, 1, 0, 0]; blink.push(keys(base, 'scale', t.map((s, i) => [s, 1, shut[i] ? .1 : 1]), '눈깜빡임', '부드럽게')); }

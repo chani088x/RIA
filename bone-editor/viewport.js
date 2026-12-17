@@ -49,7 +49,7 @@ function draw() {
   cx.setTransform(d, 0, 0, d, 0, 0);
   cx.clearRect(0, 0, ov.clientWidth, ov.clientHeight);
   drawGrid();
-  if (S.showBones) { drawShapes(f); drawBones(f); }
+  if (S.showBones) { drawShapes(f); drawBones(f); drawControls(f); }
   if (c && (S.tool === 'mesh' || S.tool === 'weight')) drawMesh(f, c);
   else if (c) outline(vertsOf(f, c), c.att);
   for (const n of S.more) { const o = curAtt(f, n); if (o) outline(vertsOf(f, o), o.att); }
@@ -120,6 +120,26 @@ function drawBones(f) {
     }
   }
 }
+// 컨트롤러의 자리와 손잡이. 값이 원래 값이면 가운데에 있고, 동작을 재생하면 값을 따라 움직인다. view: 화면에서의 거리로 바꾼 것
+function controlSpot(f, c) {
+  const m = f.world[c.bone], at = toScreen(apply(m, c.x, c.y)), r = c.size * Math.hypot(m[0], m[1]) * S.view.z;
+  const axes = c.params.map(n => { if (!n) return null; const p = con('params', n), rest = p.value[0], far = Math.max(p.max - rest, rest - p.min), v = clamp(f.pose.params[n].value[0], p.min, p.max); return { p, rest, far, v, lo: (p.min - rest) / far * r, hi: (p.max - rest) / far * r, now: (v - rest) / far * r }; });
+  return { at, r, axes, knob: [at[0] + (axes[0]?.now || 0), at[1] - (axes[1]?.now || 0)] };
+}
+function drawControls(f) {
+  for (const c of S.doc.controls) {
+    const { at, axes: [X, Y], knob } = controlSpot(f, c), on = S.sel?.type === 'control' && S.sel.name === c.name, w = 5; // w: 한쪽으로만 끄는 컨트롤러의 홈 너비
+    const [l, r, t, b] = [at[0] + (X ? X.lo : -w), at[0] + (X ? X.hi : w), at[1] - (Y ? Y.hi : w), at[1] - (Y ? Y.lo : -w)];
+    cx.lineWidth = on ? 2 : 1.3; cx.strokeStyle = on ? ink() : 'rgba(30,36,43,.85)'; cx.fillStyle = 'rgba(255,255,255,.55)';
+    cx.beginPath(); cx.roundRect(l, t, r - l, b - t, 6); cx.fill(); cx.stroke();
+    cx.strokeStyle = 'rgba(30,36,43,.35)'; cx.lineWidth = 1; cx.beginPath();
+    if (X) { cx.moveTo(at[0], t); cx.lineTo(at[0], b); } if (Y) { cx.moveTo(l, at[1]); cx.lineTo(r, at[1]); }
+    cx.stroke();
+    cx.beginPath(); cx.arc(...knob, 8, 0, 7); cx.fillStyle = ink(); cx.strokeStyle = '#fff'; cx.lineWidth = 2; cx.fill(); cx.stroke();
+    cx.font = '12px "Malgun Gothic", sans-serif'; cx.lineWidth = 3; cx.strokeStyle = 'rgba(255,255,255,.85)'; cx.fillStyle = '#14181d';
+    cx.strokeText(c.name, l, t - 7); cx.fillText(c.name, l, t - 7);
+  }
+}
 function drawMesh(f, c) {
   const xy = vertsOf(f, c), P = i => toScreen([xy[i * 2], xy[i * 2 + 1]]), t = c.att.tris;
   if (!t) return outline(xy, c.att);
@@ -152,6 +172,7 @@ function fit() {
     const att = attachment(S.doc, S.skin, s.name, f.pose.slots[s.name].att);
     if (att) { const v = worldVerts(S.doc, f.setup, f.world, s, att); for (let i = 0; i < v.length; i += 2) pts.push([v[i], v[i + 1]]); }
   }
+  for (const { bone: b, x, y, size } of S.showBones ? S.doc.controls : []) for (const k of [-1, 1]) pts.push(apply(f.world[b], x + k * size, y + k * size));
   if (!pts.length) return;
   const X = pts.map(p => p[0]), Y = pts.map(p => p[1]), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y);
   S.view = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: clamp(Math.min(ov.clientWidth / (x1 - x0 + 1), ov.clientHeight / (y1 - y0 + 1)) * .8, .05, 8) };
@@ -166,6 +187,18 @@ function pickBone(sp, f) {
     if (d < m) { m = d; best = b; }
   }
   return best;
+}
+const pickControl = (sp, f) => S.showBones && [...S.doc.controls].reverse().find(c => dist(controlSpot(f, c).knob, sp) < 12);
+// 셋업에서는 컨트롤러의 자리를, 애니메이션에서는 파라미터의 값을 끈다
+function dragControl(c, f, wp, sp) {
+  select({ type: 'control', name: c.name });
+  const { r, axes } = controlSpot(f, c), back = inv(f.world[c.bone]), a = apply(back, ...wp), { x, y } = c;
+  if (S.mode === 'setup') return { move(q) { const b = apply(back, ...q); Object.assign(c, { x: x + b[0] - a[0], y: y + b[1] - a[1] }); } };
+  return { move(q, sq) { axes.forEach((o, k) => {
+    if (!o) return;
+    const v = o.v + (k ? sp[1] - sq[1] : sq[0] - sp[0]) / r * o.far;
+    setParam(o.p.name, Math.abs(v - o.rest) < .05 * o.far ? o.rest : clamp(+v.toFixed(3), o.p.min, o.p.max)); // 가운데 가까이에서는 원래 값에 붙는다
+  }); } };
 }
 // 점이 들어 있는 삼각형과 그 안에서의 비율
 function locate(xy, tris, p) {
@@ -240,7 +273,8 @@ function moveMany(wp, hit) {
   };
 }
 function transformTool(wp, sp, e) {
-  const f = now(), tool = S.tool;
+  const f = now(), tool = S.tool, c = pickControl(sp, f);
+  if (c) return dragControl(c, f, wp, sp);
   if (e.ctrlKey || e.metaKey) { const h = pickSlot(wp, f); if (h) pickMore([h.slot.name]); return null; } // Ctrl을 누르고 그림을 누르면 여러 개를 고른다
   const hit = pick(sp, wp, f);
   if (S.more.size && S.mode === 'setup' && tool === 'move' && hit?.type === 'slot' && picked().includes(hit.name)) return moveMany(wp, hit);
