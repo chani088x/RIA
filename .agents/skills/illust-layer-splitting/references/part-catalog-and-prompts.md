@@ -29,7 +29,7 @@ Rules:
 ### A. 머리카락 & 머리 장식
 | 파일명 | 오버페인팅 & 분할 핵심 | `{DESCRIPTION}` 예시 |
 |---|---|---|
-| `뒷머리.png` | 머리·목·몸통 뒤에 가려진 영역까지 한 덩어리로 완성 | `back hair, all the hair falling behind the head, neck and body as one complete continuous shape including the area hidden behind the head and torso` |
+| `뒷머리.png` | 머리·목·몸통 뒤에 가려진 영역까지 한 덩어리로 완성. 앞머리·옆머리·묶은 머리는 넣지 않는다. 얼굴이 가리던 자리는 둥근 뒤통수의 안쪽(그늘진 머리, 가닥 끝 없음)이다. 얼굴 모양으로 메우지 않는다: 아래 끝이 턱선을 따라가면 고개를 돌릴 때 머리카락으로 된 턱이 삐져나온다. 목덜미에서 끝나거나 등 뒤로 곧게 내려온다. 가르마, 앞머리, 옆머리의 무늬가 남아 있으면 앞의 것이 움직일 때 같은 그림이 밑에서 드러난다 | `back hair, all the hair falling behind the head, neck and body as one complete continuous shape including the area hidden behind the head and torso; where the face was, paint the inside of the back of the head: a round skull shape with the shaded underside of the hair and no strand tips. Do not include bangs, the hair parting, side locks or tied tails. Do not fill the face-shaped hole: the hair must not end along the jaw or chin line, it ends at the nape or falls straight down behind the neck` |
 | `왼묶은머리.png`, `오른묶은머리.png` | 뒤나 옆으로 묶은 머리. 묶은 자리부터 끝까지 한 장, 뒤통수는 뺀다. 고개를 돌리면 뒤통수 뒤로 숨거나 드러난다 | `only the tied ponytail from the hair tie to its tip as one complete piece, without the hair on the back of the head` |
 | `앞머리.png` | 이마 앞머리·옆머리·가슴 앞 가닥 포함 (뒷머리 제외) | `front bangs and side hair locks falling in front of the face and shoulders, excluding the back hair` |
 | `머리장식.png` (`머리장식 1.png`, `2.png`...) | 후드·헤일로·리본·동물귀 등 앞/뒤가 나뉘면 번호로 분리 | `head accessory ({구체적 묘사}), complete shape including hidden attachment areas` |

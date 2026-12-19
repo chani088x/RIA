@@ -115,6 +115,95 @@ def drop_specks(rgba):
     return rgba
 
 
+def match(items, origs, out):
+    """놓은 자리와 쌓은 순서를 원본과 견준다. origs: [(이름, rgba)], 첫째가 원본.png, 나머지는 다른 상태(원본-글리치.png, 원본-웃음.png 등)
+    맨 위에 보이는 그림이 원본과 다른데 그 밑의 그림이 원본과 같으면 밑의 것이 앞이어야 한다(빨강: 옷 속에 있어야 할 팔이 옷 위로 나온 것 등).
+    어느 그림도 원본과 같지 않은 곳은 노랑: 그 자리에 드러난 그림이 어긋났거나 원본에서는 안 보여야 할 것이다.
+    확인-원본대조.png: 상태마다 한 줄, 원본 | 다시 겹친 것 | 빨강과 노랑. 돌려주는 것은 알릴 말들"""
+    import cv2
+    H, W = origs[0][1].shape[:2]; said = []; limit = max(200, W * H * .0004); rows = []
+    diff = lambda rgba, o: np.abs(rgba[..., :3].astype(np.int16) - o[..., :3].astype(np.int16)).mean(-1) * (o[..., 3] > 128)  # 원본이 투명한 곳은 견주지 않는다(원본 밖은 gather가 따로 알린다)
+    opaque = [it['rgba'][..., 3] > 230 for it in items]
+    D = [[diff(it['rgba'], o) for it in items] for _, o in origs]
+    fit = lambda k, s: (D[s][k][opaque[k]] < 40).mean() if opaque[k].any() else 0
+    # 다른 상태에만 있는 그림: 두 원본이 서로 다른 곳에서 그 원본과 더 닮았고, 원본.png와는 절반도 안 닮은 것(덧그린 글리치, 바뀐 표정)
+    gray = lambda a: a[..., :3].astype(np.int16)
+    raw = lambda rgba, o: np.where(o[..., 3] > 128, np.abs(gray(rgba) - gray(o)).mean(-1), 255)
+    other = set()
+    for _, ot in origs[1:]:
+        o0 = origs[0][1]; differ = (np.abs(gray(o0) - gray(ot)).mean(-1) > 40) | ((o0[..., 3] > 128) != (ot[..., 3] > 128))
+        for k, it in enumerate(items):
+            P = opaque[k] & differ
+            if P.sum() >= 50 and fit(k, 0) < .5 and raw(it['rgba'], ot)[P].mean() + 15 < raw(it['rgba'], o0)[P].mean(): other.add(k)
+    for s, (oname, o) in enumerate(origs):
+        # 원본.png는 다른 상태의 원본과 더 닮은 그림(덧그린 글리치, 다른 표정)을 빼고 견준다. 다른 상태는 모든 그림을 겹쳐 견준다. 바꿔 끼울 입(입-다문 등)은 늘 뺀다
+        lays = [k for k, it in enumerate(items) if not it['name'].startswith('입-') and (s or k not in other)]
+        top = np.full((H, W), -1); dtop = np.zeros((H, W)); best = np.full((H, W), -1); bestd = np.full((H, W), 1e9)
+        for k in lays: a = opaque[k]; top[a] = k; dtop[a] = D[s][k][a]
+        for k in lays:
+            ok = opaque[k] & (k < top) & (D[s][k] < bestd); best[ok] = k; bestd[ok] = D[s][k][ok]
+        bad = (top >= 0) & (dtop > 45)
+        blob = lambda m: cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)) > 0  # 1~2픽셀 테두리는 빼고 덩어리만
+        fix = blob(bad & (best >= 0) & (bestd < 30) & (bestd + 20 < dtop)); lost = blob(bad) & ~fix
+        tag = f'[{oname}] ' if len(origs) > 1 else ''
+        keys, counts = np.unique(top[fix] * 1000 + best[fix], return_counts=True)
+        for key, n in sorted(zip(keys, counts), key=lambda x: -x[1]):
+            if n >= limit: up, down = items[key // 1000]['name'], items[key % 1000]['name']; said.append(f'{tag}앞뒤: {up}이(가) {down}을(를) {n}px 가립니다. 원본은 그 자리에서 {down}이(가) 보입니다. {down}을(를) 앞으로 보내거나 {up}의 그 부분을 지우세요')
+        if True:  # 노랑은 드러난 그림마다 알린다. 다른 폴더의 그림(앞에 놓일 조각, 배경)이 원본에 있으면 그 자리도 노랑이 되니 그림을 보고 가린다
+            keys, counts = np.unique(top[lost], return_counts=True)
+            for k, n in sorted(zip(keys, counts), key=lambda x: -x[1]):
+                if n >= 3 * limit: said.append(f"{tag}다름: {items[k]['name']}이(가) 원본과 다른 모습으로 {n}px 드러납니다. 자리가 어긋났거나, 원본에서는 다른 것에 가려져야 할 부분입니다(옷 속의 팔 등)")
+        comp = np.zeros((H, W, 3), np.float32)
+        for k in lays: al = items[k]['rgba'][..., 3:] / 255.; comp = comp * (1 - al) + items[k]['rgba'][..., :3] * al
+        mk = comp.copy(); mk[fix] = (255, 40, 40); mk[lost] = (255, 220, 0)
+        rows.append(np.concatenate([o[..., :3].astype(np.float32), comp, comp * .35 + mk * .65], 1))
+    sheet = np.concatenate(rows, 0).clip(0, 255).astype(np.uint8); sc = min(1, 700 * len(rows) / sheet.shape[0])
+    Image.fromarray(sheet).resize((int(sheet.shape[1] * sc), int(sheet.shape[0] * sc)), Image.LANCZOS).save(os.path.join(out, '확인-원본대조.png'))
+    return said
+
+
+def face_shaped(items):
+    """뒷머리가 얼굴을 지운 구멍을 머리카락으로 메운 모양이면 알린다: 얼굴 가운데 아래에서 뒷머리 끝이 턱선을 그대로 따라간다.
+    제대로 된 뒷머리는 턱보다 위(목덜미)에서 끝나거나 턱 아래로 곧게 이어진다."""
+    face = next((i['rgba'][..., 3] > 128 for i in items if i['name'] == '얼굴'), None)
+    if face is None or not face.any(): return []
+    ys, xs = np.nonzero(face); x0, x1, d = xs.min(), xs.max(), max(3, int(.06 * (ys.max() - ys.min())))
+    lines = []
+    for it in items:
+        if '뒷머리' not in it['name']: continue
+        back = it['rgba'][..., 3] > 128; hit = n = 0
+        for x in range(x0 + (x1 - x0) // 5, x1 - (x1 - x0) // 5):  # 볼 가장자리는 빼고 턱 쪽만
+            col = np.nonzero(face[:, x])[0]
+            if not len(col): continue
+            jaw = col.max(); n += 1
+            hit += back[max(0, jaw - d):jaw, x].mean() > .8 and back[jaw + 2:jaw + 2 + d, x].mean() < .2
+        if n and hit / n > .5: lines.append(f"{it['name']}: 아래 끝이 얼굴의 턱선을 그대로 따라갑니다({hit / n:.0%}). 얼굴을 지운 구멍을 머리카락으로 메운 그림이라 고개를 돌리면 머리카락으로 된 턱이 삐져나옵니다. 얼굴 자리는 둥근 뒤통수의 안쪽(그늘진 머리, 가닥 끝 없음)으로 그리고, 아래 끝은 목덜미에서 끝내거나 등 뒤로 곧게 내려오게 다시 뽑으세요")
+    return lines
+
+
+def doubled(items):
+    """위 그림에 그려진 선과 무늬가 밑의 그림에도 같은 자리에 그려져 있으면 알린다: 위의 것이 움직이면 밑의 같은 그림이 드러난다.
+    가장자리를 조금 겹쳐 둔 것은 정상이라 빼고, 넓게 겹친 곳만 본다. 같은 부위의 덧그림(왼팔과 왼팔-소매, 신발과 신발-앞)은 함께 움직이니 뺀다."""
+    import cv2
+    if not items: return []
+    H, W = items[0]['rgba'].shape[:2]; s = 900 / max(W, H); w, h = max(1, round(W * s)), max(1, round(H * s)); k = max(3, round(.04 * min(w, h))) | 1
+    grow = lambda m, n: cv2.erode(m.astype(np.uint8), np.ones((n, n), np.uint8)) > 0; seen = []; lines = []
+    for it in items:
+        a = np.asarray(Image.fromarray(it['rgba']).resize((w, h), Image.BOX)).astype(np.int16); on = a[..., 3] > 230; g = cv2.cvtColor(a[..., :3].astype(np.uint8), cv2.COLOR_RGB2GRAY)
+        drawn = grow(on, 5) & (np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)) > 90)  # 그려진 선과 무늬
+        for low, c, under, lines_under in seen:
+            if low.partition('-')[0] == it['name'].partition('-')[0]: continue
+            both = on & under
+            if both.sum() < k * k: continue
+            wide = cv2.morphologyEx(both.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0; wide &= grow(both, 5)
+            same = wide & drawn & lines_under & (np.abs(a[..., :3] - c).max(-1) < 40); n = same.sum()
+            if n < .0003 * w * h or n < .5 * min((wide & drawn).sum(), (wide & lines_under).sum()): continue
+            y, x = np.nonzero(same); x0, x1, y0, y1 = [int(v / s) for v in (*np.percentile(x, [2, 98]), *np.percentile(y, [2, 98]))]
+            lines.append((n, f"겹친 그림: {it['name']}에 그려진 것이 밑의 {low}에도 그려져 있습니다(x {x0}~{x1}, y {y0}~{y1}). {it['name']}이(가) 움직이면 밑의 같은 그림이 드러납니다. {low}을(를) 그 부분 없이 다시 뽑거나, 한쪽에만 남기고 지우세요(가장자리는 조금 겹쳐 둡니다). 둘이 늘 함께 움직이면 그대로 둡니다"))
+        seen.append((it['name'], a[..., :3], on, drawn))
+    return [line for _, line in sorted(lines, key=lambda v: -v[0])]
+
+
 def gather(folder, out):
     """부위별 그림(나노바나나 등으로 만든 것)을 모아 layers.psd로 만든다."""
     import re, cv2
@@ -129,8 +218,8 @@ def gather(folder, out):
             ben.append(BEN3.from_pretrained('PramaLLC/BEN3', device='cuda' if torch.cuda.is_available() else 'cpu'))
         return ben[0]
     files = sorted(f for f in os.listdir(folder) if re.search(r'\.(png|jpe?g|webp)$', f, re.I) and not f.startswith('확인-'))
-    is_orig = lambda f: re.match(r'(원본|original|source)\.', f, re.I)
-    origs = [f for f in files if is_orig(f)]; files = [f for f in files if not is_orig(f)]
+    is_orig = lambda f: re.match(r'(원본|original|source)(-[^.]+)?\.', f, re.I)  # 원본-글리치.png처럼 붙은 것은 같은 그림의 다른 상태
+    origs = sorted((f for f in files if is_orig(f)), key=lambda f: '-' in f.split('.')[0]); files = [f for f in files if not is_orig(f)]
     if not files: sys.exit(f'{folder}에 부위 그림이 없습니다')
     sizes = [Image.open(os.path.join(folder, f)).size for f in files]
     W, H = Image.open(os.path.join(folder, origs[0])).size if origs else max(set(sizes), key=sizes.count)  # 원본이 있으면 그 크기가 캔버스
@@ -175,6 +264,10 @@ def gather(folder, out):
     print(f'레이어 {len(said)}장, 뒤에서 앞으로: ' + ', '.join(said))
     if solid: print(f'투명하지 않은 그림 {len(solid)}장은 배경색을 지웠습니다: ' + ', '.join(solid))
     if body is not None and missing > .03: print(f'원본의 {missing:.0%}가 어느 부위에도 없습니다. 빠진 부위가 있는지 확인해 주세요')
+    for line in face_shaped(items) + doubled(items): print(line)
+    if origs:
+        for line in match(items, [(os.path.splitext(f)[0], np.array(Image.open(os.path.join(folder, f)).convert('RGBA').resize((W, H)))) for f in origs], out): print(line)
+        print('원본 대조: 확인-원본대조.png (원본 | 다시 겹친 것 | 빨강=앞뒤가 바뀐 곳, 노랑=원본과 다른 곳). 앞뒤와 다름을 고치고, 그림을 직접 보고 나서 리깅으로 넘어갑니다')
 
 
 if __name__ == '__main__':

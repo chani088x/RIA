@@ -14,12 +14,13 @@ const HELP = `부위별로 나눈 그림에 본을 심어 움직이게 하기(�
   i2a rig <폴더>                        layers.psd를 손으로 고친 뒤, 본과 애니메이션만 다시 만듭니다
                                         설계도.json이 있으면 거기 적힌 대로 심습니다(처음에는 도구가 써 줍니다)
         --keep             본과 애니메이션은 두고 그림만 바꿉니다
+        --video            대기.mp4 같은 영상도 만듭니다(평소에는 뷰어로 봅니다)
 
   순서: 0 배경과 캐릭터 나누기 → 1 자세와 움직임 범위 → 2 레이어 분할 → 3 본과 컨트롤러 → 4 얼굴 → 5 동작 → 6 흔들림 → 7 영상 → 8 합치기, 내보내기
         1에서 정한 것은 설계도.json의 "범위"에 적습니다. 레이어를 나누기 전에 그 파일만 먼저 만들어 두어도 됩니다
-  손질(필수): 자동으로 만든 것은 초벌입니다. 단계마다 확인-*.png를 열어 보고, 폴더의 설계도.json에서 틀린 줄을 고친 뒤 rig로 다시 만듭니다
+  손질(필수): 자동으로 만든 것은 초벌입니다. 한 번에 끝내지 않고 한 단계씩 합니다. 단계마다 확인-*.png를 열어 보고, 폴더의 설계도.json에서 틀린 줄을 고친 뒤 rig로 다시 만듭니다
               본 것은 설계도.json의 "검토"에 단계별로 적습니다. 설계도로 안 되는 고침은 다듬기.js에 적습니다. parts와 rig가 매번 이어서 실행합니다
-  결과(같은 폴더): <폴더 이름>.bones.json(뼈대 에디터로 엽니다), layers.psd, 확인-*.png, 대기.mp4. 입-다문.png, 입-조금.png, 입-크게.png를 같이 넣으면 입이 움직이고 말하기.mp4도 생깁니다
+  결과(같은 폴더): <폴더 이름>.bones.json(뼈대 에디터로 엽니다), layers.psd, 확인-*.png. 영상은 만들지 않고 뷰어로 봅니다(--video를 주면 대기.mp4 등을 만듭니다). 입-다문.png, 입-조금.png, 입-크게.png를 같이 넣으면 입이 움직입니다
   레이어 이름: ${Object.keys(TAGS).join(', ')} (좌우가 있으면 앞에 '왼', '오른'. 캐릭터 기준)
                다른 이름도 됩니다. 어디에 붙어 어떻게 움직일지 짐작해서 설계도.json에 적습니다`;
 const fail = m => { throw new Error(m); };
@@ -60,12 +61,12 @@ function partsOf(psdFile) {
 // 단계마다 사람(에이전트)이 열어 볼 것. 검토에 적지 않은 단계가 남아 있으면 초벌이다
 const REVIEW = {
   '1 범위': ['원본과 설계도.json의 부위, 범위', '움직일 것이 빠지지 않았는지, 범위가 그린 자세에 맞는지'],
-  '2 레이어': ['확인-레이어.png, 확인-범위.png', '다시 겹친 그림이 원본과 같은지, 범위 끝까지 돌려도 관절 속이 비지 않는지'],
+  '2 레이어': ['확인-원본대조.png, 확인-레이어.png, 확인-범위.png', '원본 대조의 앞뒤와 다름이 없는지(옷 속의 팔이 옷 위로 나오지 않았는지), 밑의 그림에 위의 그림이 한 번 더 그려져 있지 않은지(겹친 그림), 다시 겹친 그림이 원본과 같은지, 범위 끝까지 돌려도 관절 속이 비지 않는지'],
   '3 본': ['확인-본.png', '쇄골, 팔꿈치, 손목, 손가락 마디까지 본이 있는지, 축이 관절에 있는지, 머리카락 본이 그려진 덩어리를 따라가는지, 손과 발이 붙어 있는지'],
   '4 얼굴': ['확인-십자선.png, 확인-고개-비스듬.png, 확인-시선.png, 확인-몸.png, 확인-눈.png, 확인-입.png', '컨트롤러를 아홉 방향으로 끌어도 원래 얼굴인지, 앞에 있는 것이 많이 가서 입체로 보이는지'],
   '5 동작': ['확인-대기.png', '흔들림을 끈 동작이 그린 자세를 지키는지, 크기가 알맞은지'],
-  '6 흔들림': ['대기.mp4', '머리카락과 천이 몸보다 늦게 따라오는지, 뚫고 들어가지 않는지'],
-  '7 영상': ['대기.mp4, 말하기.mp4', '처음부터 끝까지: 튀는 곳, 떨어지는 곳, 멈춰 있는 것'],
+  '6 흔들림': ['뷰어로 대기', '머리카락과 천이 몸보다 늦게 따라오는지, 뚫고 들어가지 않는지'],
+  '7 영상': ['뷰어로 대기와 말하기', '처음부터 끝까지: 튀는 곳, 떨어지는 곳, 멈춰 있는 것'],
 };
 const stepsOf = doc => Object.keys(REVIEW).filter(s => s === '4 얼굴' ? doc.params.length : s === '6 흔들림' ? doc.physics.length : true); // 얼굴이나 흔들리는 것이 없는 그림에는 없는 단계다
 const todo = (검토, steps) => typeof 검토 === 'string' ? (검토 ? [] : steps) : steps.filter(s => !검토?.[s]);
@@ -104,10 +105,12 @@ function overlaid(p, dir, W, H) {
   return tile([[was, made, off]]);
 }
 
-function build(dir, { keep } = {}) {
+function build(dir, { keep, video } = {}) {
   const { Project, encodePng } = require(path.join(BONE, 'project.js')), { rig } = require('./rig.js');
   const psd = path.join(dir, 'layers.psd'), name = path.basename(path.resolve(dir)).replace(/-anim$/, ''), file = path.join(dir, `${name}.bones.json`);
   if (!fs.existsSync(psd)) fail(`${psd}이(가) 없습니다. 부위 그림이 든 폴더로 i2a parts를 실행해 주세요`);
+  const newer = fs.readdirSync(dir).filter(f => /\.png$/i.test(f) && !/^확인-/.test(f) && fs.statSync(path.join(dir, f)).mtimeMs > fs.statSync(psd).mtimeMs);
+  if (newer.length) fail(`${newer.join(', ')}이(가) layers.psd보다 새것이라 리깅에 들어가지 않습니다. i2a parts로 다시 모으고 원본 대조를 다시 보세요`);
   const { size: [W, H], parts } = partsOf(psd);
   const kept = keep && fs.existsSync(file), touch = path.join(dir, '다듬기.js'), tuned = fs.existsSync(touch), sheet = path.join(dir, '설계도.json'), drawn = fs.existsSync(sheet);
   const plan = drawn ? readPlan(sheet) : tuned ? undefined : {}; // 설계도가 생기기 전에 쓴 다듬기.js는 예전 초벌의 본 이름에 기댄다: 그 폴더는 예전대로 만든다
@@ -141,20 +144,20 @@ function build(dir, { keep } = {}) {
     const eyes = parts.filter(q => ['eyewhite', 'irides'].includes(q.tag)); if (anims.includes('시선Y') && eyes.length) { const at = i => eyes.map(q => q.box[i]), [l, t, r, b] = [Math.min(...at(0)), Math.min(...at(1)), Math.max(...at(2)), Math.max(...at(3))], m = .12 * (r - l); save('확인-시선.png', nine(p, [l - m - W / 2, H - b - 2 * m, r + m - W / 2, H - t + 3 * m], ['시선X', '시선Y'])); }
     if (anims.includes('몸각도Y')) { const [x, y] = require(path.join(BONE, 'runtime.js')).setupWorld(p.doc).골반.slice(4), top = H - f.box[1], r = .75 * (top - y); save('확인-몸.png', nine(p, [x - r, y - .5 * r, x + r, top], ['몸각도X', '몸각도Y'])); } }
   else if (anims.includes('둘러보기')) render('확인-고개.png', '--size', '1500', '--anim', '둘러보기', '--times', quarter('둘러보기').slice(1).join(), ...head);
-  if (anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '대기.mp4'), '--anim', '대기', '--layers', anims.filter(a => ['눈깜빡임', '둘러보기', '입움직임'].includes(a)).join(','), '--size', '1440', ...bg]);
+  if (video && anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '대기.mp4'), '--anim', '대기', '--layers', anims.filter(a => ['눈깜빡임', '둘러보기', '입움직임'].includes(a)).join(','), '--size', '1440', ...bg]);
   const m = parts.find(q => q.name === '입');
   if (anims.includes('입모양') && f) { // 입만 크게: 다문 입에서 크게 벌린 입까지 여섯 단계
     const w = (f.box[2] - f.box[0]) * .22, x = (m.box[0] + m.box[2]) / 2, y = (m.box[1] + m.box[3]) / 2; render('확인-입.png', '--size', '1500', '--anim', '입모양', '--times', '0,0.1,0.3,0.5,0.75,1', `--box=${[x - w - W / 2, H - y - w, x + w - W / 2, H - y + w].map(Math.round).join(',')}`);
   }
-  if (anims.includes('말하기') && anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '말하기.mp4'), '--anim', '대기', '--layers', ['눈깜빡임', '말하기'].filter(a => anims.includes(a)).join(','), '--size', '1440', '--fps', '60', ...bg]); // 입은 0.1초 만에 벌어진다. 30fps면 사이가 두세 장뿐이라 끊겨 보인다
-  for (const a of ['인사', '점프', '갸웃']) if (anims.includes(a)) run(process.execPath, [cli, 'movie', file, path.join(dir, `${a}.mp4`), '--anim', a, '--layers', anims.includes('눈깜빡임') ? '눈깜빡임' : '', '--size', '1440', ...bg]);
-  console.log(`\n만든 것: ${file}\n에디터로 열기: node "${cli}" open "${file}"`);
+  if (video && anims.includes('말하기') && anims.includes('대기')) run(process.execPath, [cli, 'movie', file, path.join(dir, '말하기.mp4'), '--anim', '대기', '--layers', ['눈깜빡임', '말하기'].filter(a => anims.includes(a)).join(','), '--size', '1440', '--fps', '60', ...bg]); // 입은 0.1초 만에 벌어진다. 30fps면 사이가 두세 장뿐이라 끊겨 보인다
+  for (const a of ['인사', '점프', '갸웃']) if (video && anims.includes(a)) run(process.execPath, [cli, 'movie', file, path.join(dir, `${a}.mp4`), '--anim', a, '--layers', anims.includes('눈깜빡임') ? '눈깜빡임' : '', '--size', '1440', ...bg]);
+  console.log(`\n만든 것: ${file}\n뷰어로 보기: node "${cli}" view "${file}"\n에디터로 열기: node "${cli}" open "${file}"`);
   const left = todo(plan?.검토, steps);
-  if (plan ? left.length : !tuned) console.log(`\n아직 초벌입니다. 손질은 필수입니다.${plan ? `\n  직접 열어 보고, 본 것과 고친 것을 설계도.json의 "검토"에 단계마다 적습니다. 남은 단계:\n${left.map(s => `    ${s}: ${REVIEW[s][0]} → ${REVIEW[s][1]}`).join('\n')}` : ''}\n  1. 확인-본.png와 영상을 보고 ${plan ? `${sheet}에서 틀린 줄(붙은곳, 본, 움직임)을 고친 뒤(본의 자리는 확인-본.png의 눈금으로 읽습니다)` : '고칠 곳을 찾아'} i2a rig로 다시 만듭니다\n  2. 설계도로 안 되는 것(표정, 주름, 그림에만 있는 동작)은 ${touch}에 적습니다\n방법: ${path.join(__dirname, 'skill', 'illust2anim', 'SKILL.md')}의 3~7번`);
+  if (plan ? left.length : !tuned) console.log(`\n아직 초벌입니다. 손질은 필수입니다.${plan ? `\n  직접 열어 보고, 본 것과 고친 것을 설계도.json의 "검토"에 단계마다 적습니다. 남은 단계:\n${left.map(s => `    ${s}: ${REVIEW[s][0]} → ${REVIEW[s][1]}`).join('\n')}` : ''}\n  단계마다 끝나면 멈추고, 뷰어로 여는 명령과 그 단계에서 볼 것을 알려 사람에게 검수받습니다. 사람이 넘어가라고 하면 다음 단계로 갑니다\n  1. 확인-본.png와 뷰어로 보고 ${plan ? `${sheet}에서 틀린 줄(붙은곳, 본, 움직임)을 고친 뒤(본의 자리는 확인-본.png의 눈금으로 읽습니다)` : '고칠 곳을 찾아'} i2a rig로 다시 만듭니다\n  2. 설계도로 안 되는 것(표정, 주름, 그림에만 있는 동작)은 ${touch}에 적습니다\n방법: ${path.join(__dirname, 'skill', 'illust2anim', 'SKILL.md')}의 3~7번`);
 }
 
 async function main() {
-  const { values: o, positionals: [cmd, target] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, python: { type: 'string' }, keep: { type: 'boolean' } } });
+  const { values: o, positionals: [cmd, target] } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, python: { type: 'string' }, keep: { type: 'boolean' }, video: { type: 'boolean' } } });
   if (cmd === 'setup') return setup(o);
   if (cmd === 'rig' && target) return build(target, o);
   if (cmd === 'parts' && target) {

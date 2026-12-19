@@ -77,4 +77,25 @@ with tempfile.TemporaryDirectory() as tmp:
     for opt in [(), ('--keep',), ()]: code, out, doc = rig(*opt); assert code == 0 and '초벌' not in out and doc.count('"name":"손질한 본"') == 1 and ('손질: 다듬기.js' in out) == (not opt), out
     touch("throw new Error('고장')"); code, out, doc = rig(); assert code == 1 and '초벌입니다' in out and '손질한 본' not in doc, out
     touch(''); os.remove(os.path.join(tmp, '설계도.json')); code, out, doc = rig(); assert code == 0 and '설계도' not in out and not os.path.exists(os.path.join(tmp, '설계도.json')), out  # 설계도가 생기기 전의 폴더는 예전대로 만든다
+# 뒷머리가 얼굴을 지운 구멍을 메운 모양(턱선을 따라 끝남)이면 알리고, 목덜미에서 끝나거나 턱 아래로 이어지면 두지 않는다
+from layers import face_shaped
+def mask(*shapes):
+    m = Image.new('L', (400, 500)); d = ImageDraw.Draw(m)
+    for kind, box in shapes: getattr(d, kind)(box, fill=255)
+    a = np.zeros((500, 400, 4), np.uint8); a[..., 3] = np.array(m); return a
+JAW = ('polygon', [(120, 150), (280, 150), (280, 260), (200, 330), (120, 260)]); SKULL = ('ellipse', (90, 60, 310, 280))
+face = {'name': '얼굴', 'rgba': mask(JAW)}; back = lambda *s: [face, {'name': '뒷머리', 'rgba': mask(*s)}]
+assert face_shaped(back(SKULL, JAW)), '얼굴 모양 뒷머리를 놓쳤다'
+assert not face_shaped(back(SKULL)) and not face_shaped(back(('rectangle', (90, 60, 310, 480)))), '제대로 된 뒷머리를 잡았다'
+# 밑의 그림에 위의 그림이 한 번 더 그려져 있으면 알린다. 가장자리만 겹친 것, 무늬가 다른 것, 같은 부위의 덧그림은 두지 않는다
+from layers import doubled
+def cloth(box, stripes=HAIR, base=SHINE):
+    m = Image.new('RGBA', (800, 1000)); d = ImageDraw.Draw(m); d.rectangle(box, fill=base + (255,))
+    for y in range(0, 1000, 40): d.line((box[0], y, box[2], y), fill=stripes + (255,), width=8) if box[1] < y < box[3] else None
+    return np.array(m)
+pair = lambda low, up, names=('뒷머리', '앞머리'): doubled([{'name': names[0], 'rgba': low}, {'name': names[1], 'rgba': up}])
+lock = cloth((300, 200, 500, 600), DARK); found = pair(cloth((200, 100, 600, 900), DARK), lock)
+assert len(found) == 1 and '앞머리에 그려진 것이 밑의 뒷머리에도' in found[0], '겹친 그림을 놓쳤다'
+assert not pair(cloth((200, 100, 600, 900), SHINE), lock) and not pair(cloth((200, 575, 600, 900), DARK), lock), '겹치지 않은 그림을 잡았다'
+assert not pair(cloth((200, 100, 600, 900), DARK), lock, ('왼팔', '왼팔-소매')) and not doubled([]), '함께 움직이는 덧그림을 잡았다'
 print('전부 통과')
